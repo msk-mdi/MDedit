@@ -5,6 +5,13 @@ workflow publishes the section for a version as its release notes.
 
 ## [Unreleased]
 
+### Added
+- Proofread: right-click a selection and choose Proofread to have Apple's
+  on-device model correct its spelling, grammar and punctuation. A popover
+  shows the corrections, struck out and highlighted, before Replace applies
+  them as one step to undo; the markdown is kept as it is. Needs Apple
+  Intelligence turned on.
+
 ## [2.2.0] - 2026-11-26
 
 ### Added
