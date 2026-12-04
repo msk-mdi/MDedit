@@ -69,7 +69,9 @@ markdown comes back. There is no split pane and no preview mode to switch to.
   thumb, a unified titlebar, and a full-width status bar.
 - **Writing tools.** Click the word count (or `⇧⌘I`) for statistics — words,
   characters, paragraphs, sentences, reading and speaking time — of the document
-  or the selection, and set a word goal the status bar tracks. Fold a heading's
+  or the selection, and set a word goal the status bar tracks. Right-click a
+  selection and choose Proofread to have Apple Intelligence's on-device model
+  correct it, reviewing the changes before they replace it. Fold a heading's
   section away (`⌥⌘←` / `⌥⌘→`, or all of them with `⌃`). Type at several places
   at once: `⌥`-click adds a caret, `⌃⇧↑` / `⌃⇧↓` add one above or below, `⌘D`
   adds the next occurrence of the selection, `⌃⌘G` selects them all, and a

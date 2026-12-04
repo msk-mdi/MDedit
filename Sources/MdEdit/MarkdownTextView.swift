@@ -85,6 +85,31 @@ final class MarkdownTextView: NSTextView {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
     }
 
+    // MARK: - Proofread
+
+    /// The proofread whose popover is showing, if any.
+    var proofreadSession: ProofreadSession?
+
+    /// Proofread comes first in the menu of a selection of prose.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        guard let menu, canProofreadSelection else { return menu }
+        let item = NSMenuItem(title: String(localized: "Proofread"), action: #selector(proofreadSelection(_:)), keyEquivalent: "")
+        item.target = self
+        item.image = NSImage(systemSymbolName: "text.badge.checkmark", accessibilityDescription: nil)
+        item.toolTip = Proofreader.unavailableReason
+        menu.insertItem(.separator(), at: 0)
+        menu.insertItem(item, at: 0)
+        return menu
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(proofreadSelection(_:)) {
+            return canProofreadSelection && Proofreader.unavailableReason == nil
+        }
+        return super.validateMenuItem(item)
+    }
+
     // MARK: - Accessibility
 
     /// VoiceOver reads what is drawn: no hidden `**` or `#`, bullets as

@@ -123,6 +123,21 @@
     "Appearance" : {
 
     },
+    "Apple Intelligence can’t proofread text in this language yet." : {
+
+    },
+    "Apple Intelligence changed the code or links in the selection, so its corrections were dropped." : {
+
+    },
+    "Apple Intelligence declined to proofread this text." : {
+
+    },
+    "Apple Intelligence is not available." : {
+
+    },
+    "Apple Intelligence is still getting ready. Try again in a moment." : {
+
+    },
     "Blockquote" : {
 
     },
@@ -498,6 +513,9 @@
     "No Color" : {
 
     },
+    "No changes suggested." : {
+
+    },
     "No headings" : {
 
     },
@@ -607,6 +625,12 @@
     "Print…" : {
 
     },
+    "Proofread" : {
+
+    },
+    "Proofreading…" : {
+
+    },
     "Purple" : {
 
     },
@@ -632,6 +656,9 @@
 
     },
     "Reopen Closed Tab" : {
+
+    },
+    "Replace" : {
 
     },
     "Restore" : {
@@ -788,6 +815,12 @@
     "Text Color" : {
 
     },
+    "The selection is too long to proofread at once. Select less text." : {
+
+    },
+    "The text has changed since. Proofread it again." : {
+
+    },
     "Theme Folder…" : {
 
     },
@@ -795,6 +828,9 @@
 
     },
     "They may have been moved, renamed or deleted, or MdEdit may no longer be allowed to read them." : {
+
+    },
+    "This Mac does not support Apple Intelligence." : {
 
     },
     "Title and page numbers on each page" : {
@@ -807,6 +843,9 @@
 
     },
     "Top and bottom padding:" : {
+
+    },
+    "Turn on Apple Intelligence in System Settings to proofread." : {
 
     },
     "Typewriter Mode" : {
