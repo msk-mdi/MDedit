@@ -59,12 +59,74 @@ struct ProofreadTests {
         #expect(Proofreader.restored(masked, kept) == text)
         #expect(Proofreader.restored("Use ⟦1⟧, see [docs] or ⟦3⟧ and ⟦4⟧.", kept) == nil)
         #expect(Proofreader.restored(masked + " ⟦1⟧", kept) == nil)
+        // A marker the model rewrote is still found, unless the text had that form already.
+        #expect(Proofreader.restored("Use [1] here.", ["`x`"], masked: "Use ⟦1⟧ here.") == "Use `x` here.")
+        #expect(Proofreader.restored("See [1] and [1].", ["`x`"], masked: "See [1] and ⟦1⟧.") == nil)
+        // What is put back is never taken for a marker itself.
+        #expect(Proofreader.restored("⟦1⟧ ⟦2⟧", ["[2]", "`y`"], masked: "⟦1⟧ ⟦2⟧") == "[2] `y`")
     }
 
     @Test("Lines end as they did, so line breaks are neither added nor lost")
     func lineEnds() {
         #expect(Proofreader.keepingLineEnds(of: "a  \nb\nc", in: "A\nB  \nC") == "A  \nB\nC")
         #expect(Proofreader.keepingLineEnds(of: "a\nb", in: "A  ") == "A  ")
+    }
+
+    @Test("A selection is cut at paragraphs, code kept out, and joins back as it was")
+    func pieces() {
+        let text = "One para.\nStill one.\n\nTwo para.\n\n```swift\nlet x = 1\n```\n\nThree."
+        let pieces = Proofreader.pieces(of: text, limit: 25)
+        #expect(pieces.map(\.text).joined() == text)
+        #expect(pieces == [
+            .init(text: "One para.\nStill one.\n\n", proofread: true),
+            .init(text: "Two para.\n\n", proofread: true),
+            .init(text: "```swift\nlet x = 1\n```\n\n", proofread: false),
+            .init(text: "Three.", proofread: true),
+        ])
+        // Under the limit, paragraphs go together.
+        #expect(Proofreader.pieces(of: "A.\n\nB.\n", limit: 100) == [.init(text: "A.\n\nB.\n", proofread: true)])
+        // Front matter, only at the top of the document.
+        let front = "---\ntitle: Helo\n---\nBody txt."
+        #expect(Proofreader.pieces(of: front, startsDocument: true).first == .init(text: "---\ntitle: Helo\n---\n", proofread: false))
+        #expect(Proofreader.pieces(of: front).first?.proofread == true)
+        // Lines the editor knows are code, though no fence is selected.
+        #expect(Proofreader.pieces(of: "let x = 1\n```\nProse.", keptLines: [0, 1]) == [
+            .init(text: "let x = 1\n```\n", proofread: false), .init(text: "Prose.", proofread: true),
+        ])
+    }
+
+    @Test("A paragraph over the limit is cut at lines, then at sentences")
+    func longParagraph() {
+        let sentence = "This is a sentence of prose. "
+        let line = String(repeating: sentence, count: 10)
+        let text = line + "\n" + line
+        let pieces = Proofreader.pieces(of: text, limit: 100)
+        #expect(pieces.map(\.text).joined() == text)
+        #expect(pieces.count > 2)
+        #expect(pieces.allSatisfy { $0.text.count <= 100 })
+        #expect(pieces.filter(\.proofread).count == 8)
+    }
+
+    @MainActor final class Steps { var done: [Int] = [] }
+
+    @Test("Each piece is corrected in turn; one that fails stays as it was")
+    func chunked() async throws {
+        struct Refused: Error {}
+        let text = "aa\n\n```\naa\n```\n\nbb\n\ncc"
+        let steps = Steps()
+        let outcome = try await Proofreader.proofread(text, progress: { done, _ in steps.done.append(done) }, correct: { piece in
+            if piece.hasPrefix("bb") { throw Refused() }
+            return piece.uppercased()
+        })
+        // The code is not sent; the piece refused is kept as it was.
+        #expect(outcome.text == "AA\n\n```\naa\n```\n\nbb\n\ncc")
+        #expect(steps.done == [0, 1, 2])
+        #expect(outcome.skipped.count == 1)
+
+        // When every piece fails, that is the error.
+        await #expect(throws: Refused.self) {
+            _ = try await Proofreader.proofread("bb", correct: { _ in throw Refused() })
+        }
     }
 
     @Test("Proofread is offered for a selection of prose only")

@@ -1,4 +1,5 @@
 import AppKit
+import MarkdownKit
 
 /// The popover that shows a proofread before it is applied: the selection
 /// with the corrections marked, and Replace or Cancel.
@@ -85,15 +86,24 @@ final class ProofreadViewController: NSViewController {
         replaceButton.isEnabled = false
     }
 
-    func show(original: String, corrected: String) {
+    /// A long selection goes to the model a few paragraphs at a time.
+    func showProgress(done: Int, total: Int) {
+        guard total > 1 else { return }
+        status.stringValue = String(localized: "Proofreading… \(done) of \(total)")
+    }
+
+    /// `skipped` gives why each part left as it was could not be proofread.
+    func show(original: String, corrected: String, skipped: [String] = []) {
         stopSpinner()
         let segments = Proofreader.diff(original, corrected)
+        let note = skipped.first.map { String(localized: "Some paragraphs were left as they were: \($0)") }
         guard segments.contains(where: { $0.kind != .same }) else {
-            status.stringValue = String(localized: "No changes suggested.")
+            status.stringValue = note ?? String(localized: "No changes suggested.")
             replaceButton.isEnabled = false
             return
         }
-        status.isHidden = true
+        status.isHidden = note == nil
+        status.stringValue = note ?? ""
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         textView.textStorage?.setAttributedString(Proofreader.attributedDiff(segments, font: font))
         scrollView.isHidden = false
@@ -152,12 +162,16 @@ final class ProofreadSession: NSObject, NSPopoverDelegate {
         guard let textView else { return }
         popover.show(relativeTo: anchor, of: textView, preferredEdge: .maxY)
         let original = original
+        let startsDocument = range.location == 0
+        let keptLines = textView.keptLines(in: range)
         task = Task { [weak self] in
             do {
-                let corrected = try await Proofreader.proofread(original)
+                let outcome = try await Proofreader.proofread(original, startsDocument: startsDocument, keptLines: keptLines) { [weak self] done, total in
+                    self?.controller.showProgress(done: done, total: total)
+                }
                 guard !Task.isCancelled, let self else { return }
-                self.corrected = corrected
-                self.controller.show(original: original, corrected: corrected)
+                self.corrected = outcome.text
+                self.controller.show(original: original, corrected: outcome.text, skipped: outcome.skipped)
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 self.controller.show(error: Proofreader.message(for: error))
@@ -190,12 +204,26 @@ extension MarkdownTextView {
         guard selection.length > 0 else { return false }
         guard let storage = textStorage as? MarkdownTextStorage else { return true }
         let text = storage.mutableString.substring(with: selection)
-        guard !text.allSatisfy(\.isWhitespace) else { return false }
-        for location in [selection.location, NSMaxRange(selection) - 1] {
-            let line = storage.line(at: location)
-            if storage.structure.info(forLine: line)?.kind.isCode == true { return false }
+        guard text.contains(where: \.isLetter) else { return false }
+        // Some of it must be prose: code and the like are left alone.
+        let first = storage.line(at: selection.location), last = storage.line(at: NSMaxRange(selection) - 1)
+        return (first...last).contains { !Self.keepsAsIs(storage.structure.info(forLine: $0)?.kind) }
+    }
+
+    /// Lines Proofread leaves alone: code, math, front matter, HTML, link definitions.
+    static func keepsAsIs(_ kind: BlockKind?) -> Bool {
+        guard let kind else { return false }
+        switch kind {
+        case .htmlBlock, .linkReferenceDefinition: return true
+        default: return kind.isCode
         }
-        return true
+    }
+
+    /// The selection's lines to leave alone, counted from its first.
+    func keptLines(in range: NSRange) -> Set<Int> {
+        guard let storage = textStorage as? MarkdownTextStorage, range.length > 0 else { return [] }
+        let first = storage.line(at: range.location), last = storage.line(at: NSMaxRange(range) - 1)
+        return Set((first...last).filter { Self.keepsAsIs(storage.structure.info(forLine: $0)?.kind) }.map { $0 - first })
     }
 
     @objc func proofreadSelection(_ sender: Any?) {
