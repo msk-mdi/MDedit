@@ -11,6 +11,10 @@ workflow publishes the section for a version as its release notes.
   shows the corrections, struck out and highlighted, before Replace applies
   them as one step to undo; the markdown is kept as it is. Needs Apple
   Intelligence turned on.
+- Proofread takes a selection of any length: it goes to the model a
+  paragraph or so at a time, with progress shown, leaving code blocks,
+  math and front matter alone. A part the model cannot do is kept as it
+  was, and the popover says so.
 
 ## [2.2.0] - 2026-11-26
 

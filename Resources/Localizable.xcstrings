@@ -631,6 +631,16 @@
     "Proofreading…" : {
 
     },
+    "Proofreading… %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Proofreading… %1$lld of %2$lld"
+          }
+        }
+      }
+    },
     "Purple" : {
 
     },
@@ -768,6 +778,9 @@
 
     },
     "Some of its text has no %@ form. Saving it as UTF-8 keeps all of it." : {
+
+    },
+    "Some paragraphs were left as they were: %@" : {
 
     },
     "Source Mode" : {
