@@ -283,8 +283,6 @@ final class MainWindowController: NSWindowController {
         return true
     }
 
-    var openDocumentCount: Int { documents.count }
-
     func select(index: Int) {
         guard documents.indices.contains(index) else { return }
         selection = index
@@ -836,14 +834,21 @@ final class MainWindowController: NSWindowController {
         }
     }
 
+    /// Runs a file read as a task the window keeps until it finishes.
+    private func trackReload(_ work: @escaping @MainActor () async -> Void) {
+        let id = nextReload
+        nextReload += 1
+        reloads[id] = Task { [weak self] in
+            defer { self?.reloads[id] = nil }
+            await work()
+        }
+    }
+
     /// Reads a document's file again, off the main thread. Edits typed while
     /// it was read are not thrown away: they are asked about like any others.
     private func reloadFromDisk(_ document: Document) {
         let readFile = readFile
-        let id = nextReload
-        nextReload += 1
-        reloads[id] = Task { [weak self, weak document] in
-            defer { self?.reloads[id] = nil }
+        trackReload { [weak self, weak document] in
             guard let document else { return }
             do {
                 if try await document.revert(using: readFile) == false {
@@ -1664,10 +1669,7 @@ final class MainWindowController: NSWindowController {
     @objc func revertToSaved(_ sender: Any?) {
         guard let document = activeDocument, document.url != nil else { return NSSound.beep() }
         let readFile = readFile
-        let id = nextReload
-        nextReload += 1
-        reloads[id] = Task { [weak self, weak document] in
-            defer { self?.reloads[id] = nil }
+        trackReload { [weak self, weak document] in
             guard let document else { return }
             do {
                 guard let contents = try await document.readFromDisk(using: readFile),

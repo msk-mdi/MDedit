@@ -134,11 +134,6 @@ final class GlassPanel: NSView {
         }
     }
 
-    /// Sets a capsule radius from the panel's own height.
-    func makeCapsule(height: CGFloat) {
-        cornerRadius = height / 2
-    }
-
     @objc private func accessibilityDisplayOptionsChanged() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
