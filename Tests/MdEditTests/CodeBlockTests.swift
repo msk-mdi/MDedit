@@ -187,7 +187,14 @@ struct CodeBlockTests {
         let caret = (text as NSString).range(of: "0;").location + 2
         textView.invalidated = []
         storage.replaceCharacters(in: NSRange(location: caret, length: 0), with: "\n    ")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        // The redraw comes once the edit is laid out, on a later turn of the
+        // run loop. Other tests' main-actor work can run in that turn first,
+        // so wait for the redraw itself (it reaches the bottom of the view),
+        // not a fixed time, without asking for layout here.
+        let deadline = Date().addingTimeInterval(2)
+        while !textView.invalidated.contains(where: { $0.maxY >= textView.visibleRect.maxY }), Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
 
         let brace = (storage.string as NSString).range(of: "}").location
         let line = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: brace), effectiveRange: nil)
