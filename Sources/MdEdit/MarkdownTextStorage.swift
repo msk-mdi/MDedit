@@ -1071,14 +1071,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
     private func style(line: Int, info: LineInfo, range: NSRange, text: NSString) {
         if hiddenLines.contains(line) {
             // Folded away: no glyphs, and a line too short to see.
-            backing.setAttributes([
-                .font: theme.body,
-                .foregroundColor: theme.text,
-                .paragraphStyle: Self.hiddenStyle,
-                .mdConcealed: true,
-                .mdFolded: true,
-            ], range: range)
-            return
+            return conceal(range, folded: true)
         }
         let characters = structure.characters(of: text, line: line)
         var revealed = sourceMode || (revealedLines?.contains(line) ?? false)
@@ -1088,13 +1081,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
         // So does the blank line above it, when one below already keeps the
         // paragraphs apart, or the hidden line would leave a double gap.
         if isHiddenDefinition(line) || (!revealed && hidesDefinitionGap(line)) {
-            backing.setAttributes([
-                .font: theme.body,
-                .foregroundColor: theme.secondaryText,
-                .paragraphStyle: Self.hiddenStyle,
-                .mdConcealed: true,
-            ], range: range)
-            return
+            return conceal(range, color: theme.secondaryText)
         }
 
         // Display math and diagrams show as their image, unless being edited;
@@ -1157,13 +1144,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
         let isGrid = isTableLine && !stylingTableAsSource && gridTable(containing: line) != nil
         if isGrid, isTableDelimiter(info.kind), !revealed {
             // The grid draws the line under the header in its place.
-            backing.setAttributes([
-                .font: theme.body,
-                .foregroundColor: theme.text,
-                .paragraphStyle: Self.hiddenStyle,
-                .mdConcealed: true,
-            ], range: range)
-            return
+            return conceal(range)
         }
         let definitionRole = headingLevel == nil && !isTableHeader ? definitionRole(ofLine: line, info: info, text: text) : nil
         let baseFont: NSFont = if isGrid, isTableHeader {
@@ -1357,6 +1338,18 @@ final class MarkdownTextStorage: MDBackedTextStorage {
             let caption = NSRange(location: range.location + info.contentStart, length: characters.count - info.contentStart)
             backing.addAttributes([.foregroundColor: theme.secondaryText, .font: captionFont], range: caption)
         }
+    }
+
+    /// Hides a line: no visible glyphs, and a line too short to see.
+    private func conceal(_ range: NSRange, color: NSColor? = nil, folded: Bool = false) {
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: theme.body,
+            .foregroundColor: color ?? theme.text,
+            .paragraphStyle: Self.hiddenStyle,
+            .mdConcealed: true,
+        ]
+        if folded { attributes[.mdFolded] = true }
+        backing.setAttributes(attributes, range: range)
     }
 
     private nonisolated(unsafe) static let hiddenStyle: NSParagraphStyle = {
@@ -1714,15 +1707,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
     /// A block shown as its image: the first line makes room and draws it,
     /// and the rest fold away to nothing.
     private func styleTypesetBlock(line: Int, block: TypesetBlock, info: LineInfo, range: NSRange, image: InlineImage) {
-        guard line == block.lines.lowerBound else {
-            backing.setAttributes([
-                .font: theme.body,
-                .foregroundColor: theme.text,
-                .paragraphStyle: Self.hiddenStyle,
-                .mdConcealed: true,
-            ], range: range)
-            return
-        }
+        guard line == block.lines.lowerBound else { return conceal(range) }
         let endsBlock = structure.info(forLine: block.lines.upperBound + 1)?.kind == .blank
         let base = styles.style(
             listDepth: info.listDepth,

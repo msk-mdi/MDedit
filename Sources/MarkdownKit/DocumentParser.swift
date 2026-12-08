@@ -64,13 +64,6 @@ final class Block {
     }
     var lastChild: Block? { children.last }
 
-    var listData: ListData? {
-        switch kind {
-        case let .list(data), let .item(data): data
-        default: nil
-        }
-    }
-
     /// Whether this block takes raw lines rather than child blocks.
     var acceptsLines: Bool {
         switch kind {
@@ -424,7 +417,7 @@ final class DocumentParser {
                 return .failed
             }
             return .matched
-        case .footnote:
+        case .footnote, .codeBlock(nil):
             if indent >= Self.codeIndent {
                 advanceOffset(Self.codeIndent, columns: true)
             } else if blank {
@@ -435,26 +428,16 @@ final class DocumentParser {
             return .matched
         case .heading, .thematicBreak:
             return .failed
-        case let .codeBlock(fence):
-            if let fence {
-                if indent <= 3, let run = delimiterRun(line, at: nextNonspace, character: fence.character),
-                   run.count >= fence.length, isBlank(line, from: run.end) {
-                    finalize(container)
-                    return .lineConsumed
-                }
-                var remaining = fence.indent
-                while remaining > 0, let next = peek(offset), isSpaceOrTab(next) {
-                    advanceOffset(1, columns: true)
-                    remaining -= 1
-                }
-                return .matched
+        case let .codeBlock(fence?):
+            if indent <= 3, let run = delimiterRun(line, at: nextNonspace, character: fence.character),
+               run.count >= fence.length, isBlank(line, from: run.end) {
+                finalize(container)
+                return .lineConsumed
             }
-            if indent >= Self.codeIndent {
-                advanceOffset(Self.codeIndent, columns: true)
-            } else if blank {
-                advanceNextNonspace()
-            } else {
-                return .failed
+            var remaining = fence.indent
+            while remaining > 0, let next = peek(offset), isSpaceOrTab(next) {
+                advanceOffset(1, columns: true)
+                remaining -= 1
             }
             return .matched
         case let .htmlBlock(end):

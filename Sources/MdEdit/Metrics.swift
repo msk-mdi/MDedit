@@ -13,9 +13,6 @@ enum Metrics {
     /// Standard inset of floating chrome from the window edge.
     static let chromeInset: CGFloat = 10
 
-    /// Radius for chrome inset by `chromeInset`, concentric with the window.
-    static var concentricRadius: CGFloat { windowCornerRadius - chromeInset }
-
     /// Height of the segmented tab track.
     static let trackHeight: CGFloat = 30
 

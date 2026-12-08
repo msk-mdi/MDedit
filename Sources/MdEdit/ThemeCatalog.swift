@@ -174,12 +174,6 @@ enum ThemeFile {
         var warnings: [String]
     }
 
-    /// Names of the colour properties, as written in a theme file.
-    static let colorProperties: [String] = [
-        "canvas", "text", "heading", "marker", "secondary-text", "link", "code-text", "code-background",
-        "quote-bar", "quote-text", "rule", "accent", "track-fill", "highlight",
-    ] + SyntaxPalette.kinds.map(tokenProperty)
-
     static func tokenProperty(_ kind: TokenKind) -> String {
         "\(kind)"
     }
