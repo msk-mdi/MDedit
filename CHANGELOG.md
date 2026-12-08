@@ -5,6 +5,8 @@ workflow publishes the section for a version as its release notes.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-08
+
 ### Added
 - Proofread: right-click a selection and choose Proofread to have Apple's
   on-device model correct its spelling, grammar and punctuation. A popover
