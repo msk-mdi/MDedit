@@ -631,7 +631,7 @@ struct WindowFlowTests {
         let tabs = try (0..<3).map { index -> Session.Tab in
             let url = scratch.appendingPathComponent("restored\(index).md")
             try String(repeating: "line\n", count: 50).write(to: url, atomically: true, encoding: .utf8)
-            return Session.Tab(url: url, selectedLocation: 10 * (index + 1), sourceMode: index == 2, typewriterMode: nil, focusMode: nil)
+            return Session.Tab(url: url, selectedLocation: 10 * (index + 1), editorMode: index == 2 ? .read : .default, readLocked: index == 2 ? false : nil)
         }
         let controller = makeWindow()
         await controller.restore(Session.Window(tabs: tabs, selectedIndex: 1, workspace: nil, frame: nil))
@@ -642,12 +642,77 @@ struct WindowFlowTests {
         let session = controller.windowSession()
         #expect(session.selectedIndex == 1)
         #expect(session.tabs.map(\.selectedLocation) == [10, 20, 30])
-        #expect(session.tabs[2].sourceMode == true)
+        #expect(session.tabs[2].editorMode == .read)
+        #expect(session.tabs[2].readLocked == false)
 
         controller.select(index: 2)
         #expect(controller.editorCount == 2)
         #expect(controller.windowSession().tabs[2].selectedLocation == 30)
-        #expect(controller.windowSession().tabs[2].sourceMode == true)
+        #expect(controller.windowSession().tabs[2].editorMode == .read)
+        #expect(controller.windowSession().tabs[2].readLocked == false)
+    }
+
+    @Test("Cycling and selecting view modes updates editor state, menu validation and lock state")
+    func modeSwitchingAndMenuValidation() {
+        let controller = makeWindow()
+        #expect(controller.currentEditor?.editorMode == .default)
+
+        // ⌘/ cycles Default -> Write -> Read -> Default.
+        controller.cycleEditorMode(nil)
+        #expect(controller.currentEditor?.editorMode == .write)
+        controller.cycleEditorMode(nil)
+        #expect(controller.currentEditor?.editorMode == .read)
+        #expect(controller.currentEditor?.isReadLocked == true)
+        controller.cycleEditorMode(nil)
+        #expect(controller.currentEditor?.editorMode == .default)
+
+        // Direct selection via menu tags (⌘⌥1, ⌘⌥2, ⌘⌥3).
+        let readItem = NSMenuItem(title: "Read Mode", action: #selector(MainWindowController.selectEditorMode(_:)), keyEquivalent: "3")
+        readItem.tag = EditorMode.read.menuTag
+        controller.selectEditorMode(readItem)
+        #expect(controller.currentEditor?.editorMode == .read)
+        #expect(controller.validateMenuItem(readItem))
+        #expect(readItem.state == .on)
+
+        let lockItem = NSMenuItem(title: "Lock Read Mode", action: #selector(MainWindowController.toggleReadLock(_:)), keyEquivalent: "")
+        #expect(controller.validateMenuItem(lockItem))
+        #expect(lockItem.state == .on)
+
+        let boldItem = NSMenuItem(title: "Bold", action: #selector(MainWindowController.toggleBold(_:)), keyEquivalent: "b")
+        #expect(!controller.validateMenuItem(boldItem))
+
+        // Unlocking Read mode re-enables formatting commands.
+        controller.toggleReadLock(nil)
+        #expect(controller.currentEditor?.isReadLocked == false)
+        #expect(controller.validateMenuItem(lockItem))
+        #expect(lockItem.state == .off)
+        #expect(controller.validateMenuItem(boldItem))
+
+        // Lock Read Mode is disabled outside Read mode.
+        let writeItem = NSMenuItem(title: "Write Mode", action: #selector(MainWindowController.selectEditorMode(_:)), keyEquivalent: "2")
+        writeItem.tag = EditorMode.write.menuTag
+        controller.selectEditorMode(writeItem)
+        #expect(controller.currentEditor?.editorMode == .write)
+        #expect(!controller.validateMenuItem(lockItem))
+    }
+
+    @Test("Status bar shows the current mode and only displays the lock toggle in Read mode")
+    func statusBarModeControls() {
+        let bar = StatusBarView(frame: NSRect(x: 0, y: 0, width: 600, height: 28))
+        #expect(bar.displayedMode == .default)
+        #expect(!bar.isLockButtonVisible)
+
+        bar.updateMode(.write, readLocked: true)
+        #expect(bar.displayedMode == .write)
+        #expect(!bar.isLockButtonVisible)
+
+        bar.updateMode(.read, readLocked: true)
+        #expect(bar.displayedMode == .read)
+        #expect(bar.isLockButtonVisible)
+
+        bar.updateMode(.read, readLocked: false)
+        #expect(bar.displayedMode == .read)
+        #expect(bar.isLockButtonVisible)
     }
 
     /// Tabs whose files had gone were dropped without a word.

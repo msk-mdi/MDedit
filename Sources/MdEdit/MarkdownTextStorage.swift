@@ -28,11 +28,19 @@ final class MarkdownTextStorage: MDBackedTextStorage {
         }
     }
 
-    /// Shows the markdown as written: every marker visible, one monospaced
-    /// font, no image previews. Colours still mark the structure.
-    var sourceMode = false {
-        didSet { if sourceMode != oldValue { restyleAll() } }
+    /// How markdown is rendered: default (live preview), write (all markers
+    /// visible in the body font, no image/table/math rendering), or read
+    /// (fully rendered everywhere, never revealing syntax on the active line).
+    var editorMode: EditorMode = .default {
+        didSet { if editorMode != oldValue { restyleAll() } }
     }
+
+    /// Whether links open on a single click (locked Read mode) rather than ⌘-click.
+    var singleClickLinks = false {
+        didSet { if singleClickLinks != oldValue { restyleLines(carrying: [.mdLink]) } }
+    }
+
+    private var isWriteMode: Bool { editorMode == .write }
 
     /// The document's location, for resolving relative image paths.
     var baseURL: URL? {
@@ -949,6 +957,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
 
     /// Reveals the newly active block and re-hides the one left behind.
     private func restyleRevealChange(from old: ClosedRange<Int>?, to new: ClosedRange<Int>?, inEdit: Bool = false) {
+        guard editorMode == .default else { return }
         // Only lines that were revealed and are not, or the other way round:
         // a selection growing by a line restyles that line, not all of it.
         func lines(_ range: ClosedRange<Int>?) -> IndexSet {
@@ -1008,7 +1017,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
     /// rows changed: `only`. False when those rows no longer fit the
     /// columns, and the whole table must be styled.
     private func layOutTables(in lines: ClosedRange<Int>, only: ClosedRange<Int>?, text: NSString) -> Bool {
-        guard !sourceMode else { return true }
+        guard !isWriteMode else { return true }
         var line = lines.lowerBound
         while line <= lines.upperBound {
             guard let table = gridTable(containing: line) else {
@@ -1064,7 +1073,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
     /// Whether lines are body rows of one grid table with other rows to
     /// compare columns with, and not its delimiter, which aligns them all.
     private func isRowsAlone(_ lines: ClosedRange<Int>) -> Bool {
-        guard !sourceMode, let table = gridTable(containing: lines.lowerBound), table.contains(lines.upperBound) else { return false }
+        guard !isWriteMode, let table = gridTable(containing: lines.lowerBound), table.contains(lines.upperBound) else { return false }
         return !lines.contains(table.lowerBound + 1) && table.count - lines.count >= 2
     }
 
@@ -1074,7 +1083,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
             return conceal(range, folded: true)
         }
         let characters = structure.characters(of: text, line: line)
-        var revealed = sourceMode || (revealedLines?.contains(line) ?? false)
+        var revealed = isWriteMode || (editorMode == .default && (revealedLines?.contains(line) ?? false))
 
         // `[label]: url` is bookkeeping, not prose: it folds away, as it is
         // missing from rendered output, until the caret comes to edit it.
@@ -1088,7 +1097,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
         // then the source shows with the image as a preview below it.
         var preview: InlineImage?
         var typesetError: String?
-        if !sourceMode, let block = typesetBlock(containing: line) {
+        if !isWriteMode, let block = typesetBlock(containing: line) {
             let request: Typesetter.Request
             if let typesetLookup, typesetLookup.lines == block.lines {
                 request = typesetLookup.request
@@ -1105,7 +1114,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
             }
             typesetError = error
             if rendering == nil, error == nil { lineAwaits.insert(.typesetting(request)) }
-            if let revealedLines, revealedLines.overlaps(block.lines) {
+            if editorMode == .default, let revealedLines, revealedLines.overlaps(block.lines) {
                 revealed = true
                 if line == block.lines.upperBound {
                     if let rendering {
@@ -1155,8 +1164,6 @@ final class MarkdownTextStorage: MDBackedTextStorage {
             FontCache.font(theme.mono, withTraits: .boldFontMask)
         } else if isTableLine {
             theme.mono
-        } else if sourceMode {
-            headingLevel != nil ? FontCache.font(theme.mono, withTraits: .boldFontMask) : theme.mono
         } else if let headingLevel {
             theme.headingFont(level: headingLevel)
         } else if isCode {
@@ -1210,7 +1217,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
         }
         switch info.kind {
         case .thematicBreak:
-            attributes[.mdThematicBreak] = true
+            if !isWriteMode { attributes[.mdThematicBreak] = true }
             attributes[.foregroundColor] = theme.rule
         case .htmlBlock:
             attributes[.font] = theme.mono
@@ -1246,8 +1253,8 @@ final class MarkdownTextStorage: MDBackedTextStorage {
         let nodes = info.kind.hasInlineContent && info.contentStart < characters.count
             ? InlineParser.parse(characters, from: info.contentStart, to: characters.count, references: references)
             : []
-        let inlineImage = !sourceMode && info.kind == .paragraph && headingLevel == nil && !isTableHeader
-            ? soleImage(in: nodes, characters: characters, edited: revealedLines?.contains(line) ?? false)
+        let inlineImage = !isWriteMode && info.kind == .paragraph && headingLevel == nil && !isTableHeader
+            ? soleImage(in: nodes, characters: characters, edited: editorMode == .default && (revealedLines?.contains(line) ?? false))
             : nil
         if let inlineImage, let paragraphStyle = attributes[.paragraphStyle] as? NSParagraphStyle {
             let spaced = paragraphStyle.mutableCopy() as! NSMutableParagraphStyle
@@ -1623,8 +1630,8 @@ final class MarkdownTextStorage: MDBackedTextStorage {
     /// Widens a line range to whole typeset blocks at either end.
     /// A `[label]: url` line the caret is away from, so it folds away.
     private func isHiddenDefinition(_ line: Int) -> Bool {
-        guard !sourceMode, case .linkReferenceDefinition? = structure.info(forLine: line)?.kind else { return false }
-        return !(revealedLines?.contains(line) ?? false)
+        guard !isWriteMode, case .linkReferenceDefinition? = structure.info(forLine: line)?.kind else { return false }
+        return editorMode == .read || !(revealedLines?.contains(line) ?? false)
     }
 
     /// A blank line before hidden definitions that are themselves followed by
@@ -1639,7 +1646,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
     /// Whether a definition hides depends on the lines below it, so
     /// restyling a line reaches up over definitions to the blank above them.
     private func expandedToDefinitionGaps(_ range: ClosedRange<Int>) -> ClosedRange<Int> {
-        guard !sourceMode else { return range }
+        guard !isWriteMode else { return range }
         var lower = range.lowerBound
         while lower > 0, case .linkReferenceDefinition? = structure.info(forLine: lower - 1)?.kind { lower -= 1 }
         if lower > 0, structure.info(forLine: lower - 1)?.kind == .blank { lower -= 1 }
@@ -1648,7 +1655,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
 
     /// Tables count as blocks here: a cell's width moves its whole column.
     private func expandedToTypesetBlocks(_ range: ClosedRange<Int>) -> ClosedRange<Int> {
-        guard !sourceMode else { return range }
+        guard !isWriteMode else { return range }
         let lower = typesetBlock(containing: range.lowerBound)?.lines.lowerBound
             ?? gridTable(containing: range.lowerBound)?.lowerBound ?? range.lowerBound
         let upper = typesetBlock(containing: range.upperBound)?.lines.upperBound
@@ -1790,7 +1797,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
     /// The lines of the table holding a line, header to last row, when it is
     /// drawn as a grid.
     private func gridTable(containing line: Int) -> ClosedRange<Int>? {
-        guard !sourceMode, let info = structure.info(forLine: line) else { return nil }
+        guard !isWriteMode, let info = structure.info(forLine: line) else { return nil }
         if let tableLookup, tableLookup.contains(line) { return tableLookup }
         var delimiter: Int
         switch info.kind {
@@ -1860,7 +1867,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
         guard case let .tableDelimiter(alignments)? = structure.info(forLine: delimiterLine)?.kind else { return .tooWide(.infinity) }
         if rowWidths.count > 20_000 { rowWidths.removeAll() }
         if rowMinimumWidths.count > 20_000 { rowMinimumWidths.removeAll() }
-        let showsDelimiter = revealedLines?.contains(delimiterLine) ?? false
+        let showsDelimiter = editorMode == .default && (revealedLines?.contains(delimiterLine) ?? false)
 
         struct Row {
             var line: Int
@@ -1879,7 +1886,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
             let split = line == delimiterLine
                 ? TableRowSplit(pipes: [], cells: [], leadingPipe: false)
                 : TableRowSplit(characters, from: info.contentStart)
-            let key = RowKey(text: characters, revealed: revealedLines?.contains(line) ?? false, header: line == table.lowerBound)
+            let key = RowKey(text: characters, revealed: editorMode == .default && (revealedLines?.contains(line) ?? false), header: line == table.lowerBound)
             let cellWidths = line == delimiterLine ? [] : rowWidths[key] ?? {
                 let measured = split.cells.map { visibleWidth(NSRange(location: range.location + $0.location, length: $0.length)) }
                 rowWidths[key] = measured
@@ -2266,7 +2273,9 @@ final class MarkdownTextStorage: MDBackedTextStorage {
     }
 
     private func linkToolTip(_ destination: String) -> String {
-        destination.isEmpty ? "Undefined reference" : "\(destination)\n⌘-click to open"
+        guard !destination.isEmpty else { return String(localized: "Undefined reference") }
+        let hint = singleClickLinks ? String(localized: "Click to open") : String(localized: "⌘-click to open")
+        return "\(destination)\n\(hint)"
     }
 
     /// What a marker's attributes depend on, besides the theme.
@@ -2274,7 +2283,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
         var kind: MarkerKind
         var revealed: Bool
         var font: NSFont
-        var sourceMode: Bool
+        var writeMode: Bool
     }
 
     /// Markers' attributes, built once each as a plain dictionary: markers
@@ -2303,7 +2312,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
     private func applyMarker(_ marker: Marker, lineStart: Int, revealed: Bool, baseFont: NSFont) {
         let range = NSRange(location: lineStart + marker.range.location, length: marker.range.length)
         guard range.length > 0, NSMaxRange(range) <= backing.length else { return }
-        let key = MarkerStyle(kind: marker.kind, revealed: revealed, font: baseFont, sourceMode: sourceMode)
+        let key = MarkerStyle(kind: marker.kind, revealed: revealed, font: baseFont, writeMode: isWriteMode)
         if let cached = markerAttributes[key] {
             addBackingAttributes(cached, range: range)
             return
@@ -2332,8 +2341,8 @@ final class MarkdownTextStorage: MDBackedTextStorage {
             // Hidden unless the caret is on this line, which is the whole point.
             if !revealed { attributes[.mdConcealed] = true }
         }
-        // Source mode keeps markers as typed: no bullets, boxes or clicks.
-        if sourceMode { attributes[.mdMarker] = nil }
+        // Write mode keeps markers as typed: no bullets, boxes or clicks.
+        if isWriteMode { attributes[.mdMarker] = nil }
         let built = NSDictionary(dictionary: attributes)
         markerAttributes[key] = built
         addBackingAttributes(built, range: range)

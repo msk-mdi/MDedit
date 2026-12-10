@@ -14,6 +14,14 @@ final class CodeBlockAccessory: NSView {
     private let copyButton = NSButton()
     private var currentLanguage = ""
 
+    /// In locked Read mode the language is shown as a label while Copy still works.
+    var isReadOnly = false {
+        didSet {
+            languageButton.isEnabled = !isReadOnly
+            (languageButton.cell as? NSPopUpButtonCell)?.arrowPosition = isReadOnly ? .noArrow : .arrowAtBottom
+        }
+    }
+
     static let extraLanguages = ["mermaid"]
 
     override init(frame frameRect: NSRect) {

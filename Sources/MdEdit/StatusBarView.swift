@@ -10,12 +10,27 @@ final class StatusBarView: NSView {
     private let counts = NSButton(title: "", target: nil, action: nil)
     private let goalProgress = NSProgressIndicator()
     private let details = NSTextField(labelWithString: "")
+    private let modeSeparator = NSView()
+    private let modeButton = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let lockButton = NSButton()
+    private let modeStack = NSStackView()
     /// A plain view rather than a separator box, so it takes the theme's hairline.
     private let separator = NSView()
     private var textColor: NSColor = .secondaryLabelColor
+    private var accentColor: NSColor = .controlAccentColor
+    private var currentMode: EditorMode = .default
+    private var readLocked = true
 
     /// Asked to show statistics, anchored to the counts.
     var onShowStatistics: ((NSView) -> Void)?
+    /// Asked to switch the active tab's view mode.
+    var onSelectMode: ((EditorMode) -> Void)?
+    /// Asked to toggle Read mode's read-only lock.
+    var onToggleReadLock: (() -> Void)?
+
+    /// Exposed for tests inspecting the status bar's mode controls.
+    var displayedMode: EditorMode { currentMode }
+    var isLockButtonVisible: Bool { !lockButton.isHidden }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -37,7 +52,36 @@ final class StatusBarView: NSView {
 
         details.font = .systemFont(ofSize: 11)
         details.alignment = .right
-        for view in [counts, goalProgress, details] as [NSView] {
+
+        modeSeparator.wantsLayer = true
+
+        modeButton.isBordered = false
+        modeButton.controlSize = .small
+        modeButton.font = .systemFont(ofSize: 11)
+        (modeButton.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtBottom
+        for mode in EditorMode.allCases {
+            modeButton.addItem(withTitle: mode.title)
+            modeButton.lastItem?.tag = mode.menuTag
+        }
+        modeButton.target = self
+        modeButton.action = #selector(modeChosen)
+        modeButton.toolTip = String(localized: "View mode (⌘/ to cycle)")
+        modeButton.setAccessibilityLabel(String(localized: "View mode"))
+
+        lockButton.isBordered = false
+        lockButton.bezelStyle = .accessoryBarAction
+        lockButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
+        lockButton.target = self
+        lockButton.action = #selector(toggleLock)
+        lockButton.isHidden = true
+
+        modeStack.orientation = .horizontal
+        modeStack.alignment = .centerY
+        modeStack.spacing = 4
+        modeStack.addArrangedSubview(modeButton)
+        modeStack.addArrangedSubview(lockButton)
+
+        for view in [counts, goalProgress, details, modeSeparator, modeStack] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -59,12 +103,21 @@ final class StatusBarView: NSView {
             goalProgress.centerYAnchor.constraint(equalTo: centerYAnchor),
             goalProgress.widthAnchor.constraint(equalToConstant: 72),
 
-            details.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            modeStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            modeStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            modeSeparator.trailingAnchor.constraint(equalTo: modeStack.leadingAnchor, constant: -10),
+            modeSeparator.centerYAnchor.constraint(equalTo: centerYAnchor),
+            modeSeparator.widthAnchor.constraint(equalToConstant: 1),
+            modeSeparator.heightAnchor.constraint(equalToConstant: 12),
+
+            details.trailingAnchor.constraint(equalTo: modeSeparator.leadingAnchor, constant: -10),
             details.centerYAnchor.constraint(equalTo: centerYAnchor),
             details.leadingAnchor.constraint(greaterThanOrEqualTo: goalProgress.trailingAnchor, constant: 12),
 
             heightAnchor.constraint(equalToConstant: Metrics.statusBarHeight),
         ])
+        updateMode(.default, readLocked: true)
     }
 
     @available(*, unavailable)
@@ -72,10 +125,14 @@ final class StatusBarView: NSView {
 
     func applyTheme(_ theme: Theme) {
         textColor = theme.secondaryText
+        accentColor = theme.accent
         details.textColor = theme.secondaryText
         counts.attributedTitle = NSAttributedString(string: counts.title, attributes: titleAttributes)
+        modeButton.contentTintColor = theme.secondaryText
+        lockButton.contentTintColor = readLocked ? accentColor : textColor
         layer?.backgroundColor = theme.canvas.cgColor
         separator.layer?.backgroundColor = theme.hairline.cgColor
+        modeSeparator.layer?.backgroundColor = theme.hairline.cgColor
     }
 
     private var titleAttributes: [NSAttributedString.Key: Any] {
@@ -87,6 +144,31 @@ final class StatusBarView: NSView {
 
     @objc private func showStatistics() {
         onShowStatistics?(counts)
+    }
+
+    @objc private func modeChosen() {
+        guard let tag = modeButton.selectedItem?.tag, let mode = EditorMode(menuTag: tag) else { return }
+        onSelectMode?(mode)
+    }
+
+    @objc private func toggleLock() {
+        onToggleReadLock?()
+    }
+
+    func updateMode(_ mode: EditorMode, readLocked: Bool) {
+        currentMode = mode
+        self.readLocked = readLocked
+        modeButton.selectItem(withTag: mode.menuTag)
+        lockButton.isHidden = mode != .read
+        if readLocked {
+            lockButton.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: String(localized: "Read-only (locked)"))
+            lockButton.toolTip = String(localized: "Read-only — click to unlock editing")
+            lockButton.contentTintColor = accentColor
+        } else {
+            lockButton.image = NSImage(systemSymbolName: "lock.open", accessibilityDescription: String(localized: "Editable (unlocked)"))
+            lockButton.toolTip = String(localized: "Editable — click to lock read-only")
+            lockButton.contentTintColor = textColor
+        }
     }
 
     func update(statistics: TextStatistics, selection: TextStatistics?, goal: Int?, line: Int, column: Int) {

@@ -315,9 +315,10 @@ struct MarkdownTextStorageTests {
         let text = PerformanceTests.document(lines: 200)
         let changed = storage(text)
         changed.revealedLines = 3...8
-        changed.sourceMode = true
+        changed.editorMode = .write
         changed.theme = .dark
-        changed.sourceMode = false
+        changed.editorMode = .read
+        changed.editorMode = .default
         let fresh = MarkdownTextStorage(theme: .dark)
         fresh.replaceCharacters(in: NSRange(location: 0, length: 0), with: text)
         fresh.revealedLines = 3...8
@@ -381,7 +382,9 @@ struct MarkdownTextStorageTests {
         storage.maxImageWidth = 720
         storage.restyleTablesChangingFit()
         #expect(storage.attribute(.mdTableRow, at: 0, effectiveRange: nil) is TableGrid)
-        storage.sourceMode = true
+        storage.editorMode = .write
         #expect(storage.attribute(.mdTableRow, at: 0, effectiveRange: nil) as? Bool == true)
+        storage.editorMode = .read
+        #expect(storage.attribute(.mdTableRow, at: 0, effectiveRange: nil) is TableGrid)
     }
 }

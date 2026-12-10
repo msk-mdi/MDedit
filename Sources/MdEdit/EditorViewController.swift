@@ -35,6 +35,8 @@ final class EditorViewController: NSViewController {
     var onSelectionChange: (() -> Void)?
     /// Called after every edit, so the window can refresh tab dirty state.
     var onTextChange: (() -> Void)?
+    /// Called when the view mode or read-lock changes, so the window can refresh chrome.
+    var onModeChange: (() -> Void)?
     /// Called on Command-click with a link's destination as written.
     var onOpenLink: ((String) -> Void)? {
         get { textView.onOpenLink }
@@ -49,9 +51,49 @@ final class EditorViewController: NSViewController {
 
     var table: TableEditor { TableEditor(storage: storage, textView: textView) }
 
-    var sourceMode: Bool {
-        get { storage.sourceMode }
-        set { storage.sourceMode = newValue }
+    /// How markdown is rendered in this tab. Switching into Read mode starts locked.
+    var editorMode: EditorMode = .default {
+        didSet {
+            guard editorMode != oldValue else { return }
+            if editorMode == .read, !isReadLocked {
+                // Switching into Read mode always starts locked; `isReadLocked.didSet` applies.
+                isReadLocked = true
+                return
+            }
+            applyEditorMode()
+        }
+    }
+
+    /// Whether Read mode is locked (read-only) or unlocked (editable).
+    var isReadLocked = true {
+        didSet {
+            guard isReadLocked != oldValue else { return }
+            applyEditorMode()
+        }
+    }
+
+    /// True when the editor cannot be modified (locked Read mode).
+    var isReadOnly: Bool { editorMode == .read && isReadLocked }
+
+    /// The code block under the pointer while in locked Read mode.
+    private var hoveredCodeBlock: CodeBlock?
+
+    private func applyEditorMode() {
+        let readOnly = isReadOnly
+        storage.editorMode = editorMode
+        storage.singleClickLinks = readOnly
+        textView.isEditable = !readOnly
+        textView.singleClickLinks = readOnly
+        codeAccessory.isReadOnly = readOnly
+        if readOnly {
+            textView.additionalCarets = []
+            slashMenu.close()
+        } else {
+            hoveredCodeBlock = nil
+        }
+        activeLine.selectionChanged()
+        updateCodeAccessory()
+        onModeChange?()
     }
 
     /// Width of the centred text column.
@@ -83,10 +125,12 @@ final class EditorViewController: NSViewController {
         input = MarkdownInputHandler(storage: textStorage)
         activeLine = ActiveLineController(storage: textStorage, textView: textView)
         textView.delegate = self
-        applySettings(Settings())
-        activeLine.typewriterMode = Settings().typewriterDefault
-        activeLine.focusMode = Settings().focusDefault
-        activeLine.selectionChanged()
+        let settings = Settings()
+        applySettings(settings)
+        activeLine.typewriterMode = settings.typewriterDefault
+        activeLine.focusMode = settings.focusDefault
+        editorMode = settings.defaultMode
+        if editorMode == .default { activeLine.selectionChanged() }
 
         codeAccessory.isHidden = true
         codeAccessory.onChooseLanguage = { [weak self] name in self?.setCodeLanguage(name) }
@@ -116,6 +160,7 @@ final class EditorViewController: NSViewController {
             }
         }
         textView.onPinch = { [weak self] event in self?.pinch(event) }
+        textView.onHoverCharacter = { [weak self] index, point in self?.hoverCharacterDidChange(index, at: point) }
     }
 
     isolated deinit {
@@ -434,9 +479,25 @@ final class EditorViewController: NSViewController {
         CodeBlock.containing(line: storage.line(at: textView.selectedRange().location), in: storage)
     }
 
-    /// Pins the accessory to the top-right of the caret's code block, or hides it.
+    /// The block whose accessory bar is shown: under the pointer when locked,
+    /// otherwise wherever the caret sits.
+    private var activeCodeBlock: CodeBlock? {
+        isReadOnly ? (hoveredCodeBlock ?? currentCodeBlock) : currentCodeBlock
+    }
+
+    private func hoverCharacterDidChange(_ index: Int?, at point: NSPoint) {
+        guard isReadOnly else { return }
+        // Keep the bar open while the pointer moves over it to click Copy.
+        if !codeAccessory.isHidden, codeAccessory.frame.insetBy(dx: -4, dy: -4).contains(point) { return }
+        let block = index.flatMap { CodeBlock.containing(line: storage.line(at: $0), in: storage) }
+        guard block?.openLine != hoveredCodeBlock?.openLine else { return }
+        hoveredCodeBlock = block
+        updateCodeAccessory()
+    }
+
+    /// Pins the accessory to the top-right of the active code block, or hides it.
     func updateCodeAccessory() {
-        guard let block = currentCodeBlock else {
+        guard let block = activeCodeBlock else {
             codeAccessory.isHidden = true
             return
         }
@@ -469,7 +530,7 @@ final class EditorViewController: NSViewController {
     }
 
     func setCodeLanguage(_ name: String) {
-        guard let block = currentCodeBlock else { return }
+        guard !isReadOnly, let block = currentCodeBlock else { return }
         let selection = textView.selectedRange()
         if block.isIndented {
             fenceIndentedBlock(block, language: name, selection: selection)
@@ -512,7 +573,7 @@ final class EditorViewController: NSViewController {
     }
 
     private func copyCodeBlock() {
-        guard let block = currentCodeBlock else { return }
+        guard let block = activeCodeBlock else { return }
         pasteboard.clearContents()
         pasteboard.setString(block.code(in: storage), forType: .string)
     }

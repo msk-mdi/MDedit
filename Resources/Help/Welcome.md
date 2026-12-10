@@ -16,7 +16,8 @@ This tab is an untitled copy, so change anything you like.
 | :------- | :--- |
 | ⌘B, ⌘I | Bold, italic |
 | ⌘K | Link |
-| ⌘/ | Source mode: plain markdown |
+| ⌘/ | Cycle view mode (Default · Write · Read) |
+| ⌥⌘1, ⌥⌘2, ⌥⌘3 | Default, Write, Read mode |
 | ⌘P | Quick Open |
 | ⇧⌘I | Statistics and word goal |
 

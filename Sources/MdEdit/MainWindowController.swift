@@ -161,6 +161,8 @@ final class MainWindowController: NSWindowController {
 
         canvas.addSubview(statusBar)
         statusBar.onShowStatistics = { [weak self] anchor in self?.showStatistics(from: anchor) }
+        statusBar.onSelectMode = { [weak self] mode in self?.setEditorMode(mode) }
+        statusBar.onToggleReadLock = { [weak self] in self?.toggleReadLock(nil) }
         canvas.addSubview(sidebar)
         sidebar.isHidden = !isSidebarVisible
         sidebar.show(SidebarView.Pane(rawValue: UserDefaults.standard.integer(forKey: "sidebarPane")) ?? .outline)
@@ -267,6 +269,11 @@ final class MainWindowController: NSWindowController {
             self?.scheduleRecoverySnapshot()
             self?.scheduleOutlineRefresh()
         }
+        editor.onModeChange = { [weak self, weak editor] in
+            guard let self, let editor, editor === currentEditor else { return }
+            statusBar.updateMode(editor.editorMode, readLocked: editor.isReadLocked)
+            refreshStatus()
+        }
         editors[ObjectIdentifier(document)] = editor
         if let tab = pendingTabs.removeValue(forKey: ObjectIdentifier(document)) {
             restore(tab, in: editor, of: document)
@@ -300,6 +307,7 @@ final class MainWindowController: NSWindowController {
         window?.makeFirstResponder(editor.textView)
         window?.title = document.displayName
         window?.representedURL = document.url
+        statusBar.updateMode(editor.editorMode, readLocked: editor.isReadLocked)
         refreshTabs()
         refreshStatus()
         refreshSidebar()
@@ -477,6 +485,7 @@ final class MainWindowController: NSWindowController {
         }
         let selection = selectionStatistics()
         let (line, column) = editor.caretPosition()
+        statusBar.updateMode(editor.editorMode, readLocked: editor.isReadLocked)
         statusBar.update(statistics: statistics, selection: selection, goal: document.wordGoal, line: line, column: column)
         if statisticsPopover.isShown {
             statisticsController.show(selection ?? statistics, isSelection: selection != nil, goal: document.wordGoal)
@@ -1304,7 +1313,8 @@ final class MainWindowController: NSWindowController {
             tabs.append(.init(
                 url: url,
                 selectedLocation: editor.textView.selectedRange().location,
-                sourceMode: editor.sourceMode,
+                editorMode: editor.editorMode,
+                readLocked: editor.editorMode == .read ? editor.isReadLocked : nil,
                 typewriterMode: editor.activeLine.typewriterMode,
                 focusMode: editor.activeLine.focusMode
             ))
@@ -1491,7 +1501,8 @@ final class MainWindowController: NSWindowController {
     }
 
     private func restore(_ tab: Session.Tab, in editor: EditorViewController, of document: Document) {
-        if let source = tab.sourceMode { editor.sourceMode = source }
+        if let mode = tab.resolvedEditorMode { editor.editorMode = mode }
+        if editor.editorMode == .read, let locked = tab.readLocked { editor.isReadLocked = locked }
         if let typewriter = tab.typewriterMode { editor.activeLine.typewriterMode = typewriter }
         if let focus = tab.focusMode { editor.activeLine.focusMode = focus }
         let range = NSRange(location: min(tab.selectedLocation, document.storage.length), length: 0)
@@ -1571,9 +1582,25 @@ final class MainWindowController: NSWindowController {
         currentEditor?.setHeading(level: level)
     }
 
-    @objc func toggleSourceMode(_ sender: Any?) {
+    @objc func selectEditorMode(_ sender: Any?) {
+        guard let tag = (sender as? NSMenuItem)?.tag, let mode = EditorMode(menuTag: tag) else { return }
+        setEditorMode(mode)
+    }
+
+    @objc func cycleEditorMode(_ sender: Any?) {
         guard let editor = currentEditor else { return }
-        editor.sourceMode.toggle()
+        setEditorMode(editor.editorMode.next)
+    }
+
+    @objc func toggleReadLock(_ sender: Any?) {
+        guard let editor = currentEditor, editor.editorMode == .read else { return }
+        editor.isReadLocked.toggle()
+        onSessionChange?()
+    }
+
+    func setEditorMode(_ mode: EditorMode) {
+        guard let editor = currentEditor else { return }
+        editor.editorMode = mode
         onSessionChange?()
     }
 
@@ -1762,9 +1789,24 @@ extension MainWindowController: NSMenuItemValidation {
         case #selector(tableRowAbove(_:)), #selector(tableRowBelow(_:)), #selector(tableDeleteRow(_:)),
              #selector(tableColumnBefore(_:)), #selector(tableColumnAfter(_:)), #selector(tableDeleteColumn(_:)),
              #selector(tableAlign(_:)), #selector(tableFormat(_:)):
-            return editor?.table.isInTable ?? false
-        case #selector(toggleSourceMode(_:)):
-            item.state = editor?.sourceMode == true ? .on : .off
+            return editor?.isReadOnly == false && (editor?.table.isInTable ?? false)
+        case #selector(toggleBold(_:)), #selector(toggleItalic(_:)), #selector(toggleStrikethrough(_:)),
+             #selector(toggleCode(_:)), #selector(insertLink(_:)), #selector(applyTextColor(_:)),
+             #selector(applyHighlightColor(_:)), #selector(setHeadingLevel(_:)), #selector(toggleBulletList(_:)),
+             #selector(toggleNumberedList(_:)), #selector(toggleTaskList(_:)), #selector(toggleQuote(_:)),
+             #selector(insertCodeBlock(_:)), #selector(insertTableOfContents(_:)), #selector(insertTable(_:)),
+             #selector(addNextOccurrence(_:)), #selector(selectAllOccurrences(_:)),
+             #selector(addCaretAbove(_:)), #selector(addCaretBelow(_:)):
+            return editor?.isReadOnly == false
+        case #selector(selectEditorMode(_:)):
+            let mode = EditorMode(menuTag: item.tag)
+            item.state = editor?.editorMode == mode ? .on : .off
+            return editor != nil
+        case #selector(cycleEditorMode(_:)):
+            return editor != nil
+        case #selector(toggleReadLock(_:)):
+            item.state = editor?.isReadLocked == true ? .on : .off
+            return editor?.editorMode == .read
         case #selector(toggleTypewriterMode(_:)):
             item.state = editor?.activeLine.typewriterMode == true ? .on : .off
         case #selector(toggleFocusMode(_:)):
