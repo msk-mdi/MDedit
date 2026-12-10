@@ -367,11 +367,16 @@ final class Typesetter: NSObject {
 
     private func measure(_ request: Request, completion: @escaping @MainActor @Sendable (Result<Box?, Error>) -> Void) {
         guard let webView else { return completion(.failure(WKError(.webViewInvalidated))) }
+        let source = switch request.kind {
+        case .inlineMath: MathSource.normalize(request.source, display: false)
+        case .displayMath: MathSource.normalize(request.source, display: true)
+        case .diagram: request.source
+        }
         webView.callAsyncJavaScript(
             "return await typeset(kind, source, size, color, dark, width)",
             arguments: [
                 "kind": request.kind.rawValue,
-                "source": request.source,
+                "source": source,
                 "size": Double(request.fontSize),
                 "color": request.color,
                 "dark": request.dark,
@@ -539,7 +544,7 @@ final class Typesetter: NSObject {
             const probe = document.createElement("span");
             probe.style.display = "inline-block";
             stage.querySelector(".katex").appendChild(probe);
-            descent = box.bottom - probe.getBoundingClientRect().bottom;
+            descent = Math.max(0, Math.ceil(box.bottom) - probe.getBoundingClientRect().bottom);
             probe.remove();
           }
           return measure(stage, descent);

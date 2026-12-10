@@ -51,7 +51,7 @@ final class MarkdownTextStorage: MDBackedTextStorage {
     /// for it show as source.
     var maxImageWidth: CGFloat = Metrics.defaultLineWidth {
         didSet {
-            guard abs(maxImageWidth - oldValue) > 1 else { return }
+            guard abs(maxImageWidth - oldValue) > 1, backing.length > 0 else { return }
             // Once the width settles: a view's first layouts pass through
             // passing widths that would flip every table twice, and dragging
             // a window's edge rescaled every image and formula at each point
@@ -489,7 +489,9 @@ final class MarkdownTextStorage: MDBackedTextStorage {
     /// line still waiting was restyled on each arrival, so N images or
     /// formulas cost N times N restyles.
     @objc func restyleForArrivals() {
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(restyleForArrivals), object: nil)
         isArrivalRestyleScheduled = false
+        guard !arrivals.isEmpty else { return }
         var lines = IndexSet()
         for item in arrivals {
             if let waiting = linesAwaiting[item] { lines.formUnion(waiting) }
@@ -1750,9 +1752,9 @@ final class MarkdownTextStorage: MDBackedTextStorage {
 
     /// Each inline formula keeps one glyph, its opening `$`, invisible and
     /// kerned to the formula's width; the layout manager draws the image
-    /// there. The rest of its source is concealed.
+    /// there, and grows only that visual line when the formula is tall.
+    /// The rest of its source is concealed.
     private func applyInlineMath(lineRange: NSRange) {
-        var ascent: CGFloat = 0, descent: CGFloat = 0
         for (range, rendering) in pendingInlineMath {
             guard range.length > 1, NSMaxRange(range) <= backing.length else { continue }
             let anchor = NSRange(location: range.location, length: 1)
@@ -1768,24 +1770,8 @@ final class MarkdownTextStorage: MDBackedTextStorage {
                     label: text.substring(with: range).trimmingCharacters(in: CharacterSet(charactersIn: "$"))
                 ),
             ], range: anchor)
-            ascent = max(ascent, rendering.size.height - rendering.descent)
-            descent = max(descent, rendering.descent)
         }
         pendingInlineMath.removeAll()
-
-        // A tall formula — a fraction, a sum with limits — makes its line taller.
-        guard let font = backing.attribute(.font, at: lineRange.location, effectiveRange: nil) as? NSFont,
-              let paragraphStyle = backing.attribute(.paragraphStyle, at: lineRange.location, effectiveRange: nil) as? NSParagraphStyle
-        else { return }
-        let natural = Self.lineHeightManager.defaultLineHeight(for: font) * max(1, paragraphStyle.lineHeightMultiple)
-        let extraAscent = max(0, ascent - font.ascender)
-        let extraDescent = max(0, descent + font.descender)
-        guard extraAscent + extraDescent > 0 else { return }
-        let taller = paragraphStyle.mutableCopy() as! NSMutableParagraphStyle
-        taller.minimumLineHeight = max(paragraphStyle.minimumLineHeight, natural + extraAscent + extraDescent)
-        // The line grows from the top; what hangs below the baseline needs room after it.
-        taller.paragraphSpacing += extraDescent
-        backing.addAttribute(.paragraphStyle, value: taller, range: lineRange)
     }
 
     // MARK: - Tables

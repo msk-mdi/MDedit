@@ -16,7 +16,7 @@ struct ExportOptions: Codable, Equatable {
     var offlineScripts = true
     var paper: Paper = Locale.current.measurementSystem == .us ? .letter : .a4
     var margins: Margins = .normal
-    /// The title at the top of each page and its number at the bottom.
+    /// Page numbers at the bottom of each page.
     var headerAndFooter = true
 
     enum Paper: String, Codable, CaseIterable {
@@ -575,7 +575,7 @@ final class ExportAccessory: NSView {
     private let tocBox = NSButton(checkboxWithTitle: String(localized: "Add a table of contents"), target: nil, action: nil)
     private let paperPopup = NSPopUpButton()
     private let marginsPopup = NSPopUpButton()
-    private let headerBox = NSButton(checkboxWithTitle: String(localized: "Title and page numbers on each page"), target: nil, action: nil)
+    private let headerBox = NSButton(checkboxWithTitle: String(localized: "Page numbers on each page"), target: nil, action: nil)
     private let formatPopup = NSPopUpButton()
     private(set) var pandocFormatIndex = 0
 
@@ -724,30 +724,33 @@ final class PrintableDocument {
         let gutter: CGFloat = settings.numberHeadings ? 36 : 0
         textView.textContainerInset = NSSize(width: gutter, height: 0)
         container.size = CGSize(width: width - gutter * 2, height: .greatestFiniteMagnitude)
-        storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: markdown)
-        // Each image is restricted to the column, like the editor's.
+        // Each image and table is restricted to the printable column before the
+        // text is styled: setting this afterwards only schedules a deferred
+        // restyle that may not run before printing starts.
         storage.maxImageWidth = container.size.width - 2 * container.lineFragmentPadding
+        storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: markdown)
         sizeToFit()
     }
 
-    /// Images load asynchronously; give them a moment to arrive and make room.
-    func waitForImages(timeout: Duration = .seconds(3)) async {
+    /// Images and formulas typeset asynchronously; wait for them to arrive and
+    /// restyle before printing.
+    func waitForImages(timeout: Duration = .seconds(10)) async {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
-        var waited = false
         while ImageCache.shared.isLoading || Typesetter.shared.isBusy, clock.now < deadline {
-            waited = true
             try? await Task.sleep(for: .milliseconds(50))
         }
-        // What arrived restyles on the next turn of the run loop.
-        if waited { try? await Task.sleep(for: .milliseconds(50)) }
+        storage.restyleForArrivals()
         sizeToFit()
     }
 
     private func sizeToFit() {
         layoutManager.ensureLayout(for: container)
-        let used = layoutManager.usedRect(for: container)
-        textView.setFrameSize(NSSize(width: textView.frame.width, height: ceil(used.height) + 1))
+        var height = layoutManager.usedRect(for: container).maxY
+        if storage.length > 0, let lastRow = layoutManager.wrappedRow(atCharacter: storage.length - 1) {
+            height = max(height, layoutManager.bounds(of: lastRow).maxY)
+        }
+        textView.setFrameSize(NSSize(width: textView.frame.width, height: ceil(height) + 1))
     }
 
     func operation() -> NSPrintOperation {
@@ -763,8 +766,8 @@ final class PrintableDocument {
     }
 }
 
-/// A text view that prints the document's title in the header and
-/// "page of pages" in the footer.
+/// A text view that prints "page of pages" in the footer with no header,
+/// and breaks pages cleanly between table rows.
 final class PrintTextView: NSTextView {
     var documentTitle = ""
 
@@ -779,12 +782,66 @@ final class PrintTextView: NSTextView {
     }
 
     override var pageHeader: NSAttributedString {
-        centred(documentTitle)
+        NSAttributedString()
     }
 
     override var pageFooter: NSAttributedString {
         guard let operation = NSPrintOperation.current else { return super.pageFooter }
         return centred("\(operation.currentPage) of \(operation.pageRange.length)")
+    }
+
+    override var heightAdjustLimit: CGFloat { 0.85 }
+
+    override func adjustPageHeightNew(
+        _ newBottom: UnsafeMutablePointer<CGFloat>,
+        top oldTop: CGFloat,
+        bottom oldBottom: CGFloat,
+        limit bottomLimit: CGFloat
+    ) {
+        super.adjustPageHeightNew(newBottom, top: oldTop, bottom: oldBottom, limit: bottomLimit)
+        guard let manager = layoutManager as? MarkdownLayoutManager, let container = textContainer else { return }
+        let originY = textContainerOrigin.y
+        let pageTop = oldTop - originY
+        let candidate = newBottom.pointee - originY
+        guard candidate > pageTop, let row = manager.tableRow(crossing: candidate, in: container) else { return }
+
+        // Keep each table row intact on one page whenever it fits.
+        if row.bounds.minY > pageTop {
+            var breakY = row.bounds.minY
+            // Do not orphan a table header alone at the bottom of a page.
+            if let previous = manager.previousTableRow(before: row),
+               previous.grid.isHeader, previous.bounds.minY > pageTop {
+                breakY = previous.bounds.minY
+            }
+            newBottom.pointee = breakY + originY
+        } else if let wrapping = row.grid.wrapping {
+            // A single row taller than a whole page still breaks between lines.
+            let limitY = oldBottom - originY
+            let firstLine = row.bounds.minY + wrapping.verticalPadding
+            let linesFitting = Int(floor((limitY - firstLine) / wrapping.lineHeight))
+            if linesFitting >= 1 {
+                let breakY = firstLine + CGFloat(linesFitting) * wrapping.lineHeight
+                if breakY > pageTop {
+                    newBottom.pointee = breakY + originY
+                }
+            }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard !NSGraphicsContext.currentContextDrawingToScreen(),
+              let manager = layoutManager as? MarkdownLayoutManager,
+              let container = textContainer
+        else { return }
+        // Close the bottom border of a table cleanly where a page break splits it.
+        let y = dirtyRect.maxY - textContainerOrigin.y
+        if let row = manager.tableRow(endingAt: y, in: container) {
+            let left = textContainerOrigin.x + container.lineFragmentPadding + row.grid.indent
+            let width = row.grid.edges.last ?? 0
+            manager.theme.rule.setFill()
+            NSRect(x: left, y: dirtyRect.maxY - 1, width: width, height: 1).fill()
+        }
     }
 }
 

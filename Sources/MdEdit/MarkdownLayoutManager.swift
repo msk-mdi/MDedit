@@ -784,6 +784,93 @@ extension MarkdownLayoutManager {
         let kern = storage.attribute(.kern, at: character, effectiveRange: nil) as? CGFloat ?? 0
         return font.advancement(forCGGlyph: cgGlyph(at: glyph)).width + kern
     }
+
+    struct TableRowLayout {
+        var line: NSRange
+        var bounds: NSRect
+        var grid: TableGrid
+    }
+
+    /// A table row's bounds in container coordinates, whether wrapped or single-line.
+    func tableRowLayout(atCharacter index: Int) -> TableRowLayout? {
+        guard let storage = textStorage, index >= 0, index < storage.length else { return nil }
+        let line = Self.text(of: storage).lineRange(for: NSRange(location: index, length: 0))
+        guard let grid = storage.attribute(.mdTableRow, at: line.location, effectiveRange: nil) as? TableGrid else { return nil }
+        if let wrapped = wrappedRow(atCharacter: line.location) {
+            return TableRowLayout(line: line, bounds: bounds(of: wrapped), grid: grid)
+        }
+        guard !grid.isDelimiter else { return nil }
+        let glyph = glyphIndexForCharacter(at: line.location)
+        guard glyph < numberOfGlyphs else { return nil }
+        let fragment = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let left = (textContainers.first?.lineFragmentPadding ?? 0) + grid.indent
+        let rect = NSRect(x: left, y: fragment.minY, width: grid.edges.last ?? 0, height: grid.height)
+        return TableRowLayout(line: line, bounds: rect, grid: grid)
+    }
+
+    /// The visible table row immediately above `row` in the same table, if any.
+    func previousTableRow(before row: TableRowLayout) -> TableRowLayout? {
+        guard let storage = textStorage, row.line.location > 0 else { return nil }
+        let text = Self.text(of: storage)
+        let index = overDelimiter(from: row.line.location - 1, in: text, forward: false)
+        guard index < row.line.location else { return nil }
+        return tableRowLayout(atCharacter: index)
+    }
+
+    /// The table row whose vertical bounds strictly cross `y` in container
+    /// coordinates, if any.
+    func tableRow(crossing y: CGFloat, in container: NSTextContainer) -> TableRowLayout? {
+        tableRow(near: y, in: container) { $0.bounds.minY < y && y < $0.bounds.maxY }
+    }
+
+    /// A non-final table row whose bottom edge sits at `y` in container
+    /// coordinates, so printing can close its border at a page break.
+    func tableRow(endingAt y: CGFloat, in container: NSTextContainer) -> TableRowLayout? {
+        tableRow(near: y, in: container) { !$0.grid.isLast && abs($0.bounds.maxY - y) < 1 }
+    }
+
+    private func tableRow(near y: CGFloat, in container: NSTextContainer, matching predicate: (TableRowLayout) -> Bool) -> TableRowLayout? {
+        guard let storage = textStorage, storage.length > 0, numberOfGlyphs > 0 else { return nil }
+        let text = Self.text(of: storage)
+        let glyph = super.glyphIndex(for: NSPoint(x: 0, y: max(0, y)), in: container, fractionOfDistanceThroughGlyph: nil)
+        guard glyph < numberOfGlyphs else { return nil }
+        let character = min(characterIndexForGlyph(at: glyph), storage.length - 1)
+        let startLine = text.lineRange(for: NSRange(location: character, length: 0))
+
+        var seedLines: [NSRange] = [startLine]
+        if startLine.location > 0 {
+            seedLines.append(text.lineRange(for: NSRange(location: startLine.location - 1, length: 0)))
+        }
+        if NSMaxRange(startLine) < storage.length {
+            seedLines.append(text.lineRange(for: NSRange(location: NSMaxRange(startLine), length: 0)))
+        }
+        guard let tableSeed = seedLines.first(where: { storage.attribute(.mdTableRow, at: $0.location, effectiveRange: nil) != nil })
+        else { return nil }
+
+        var line = tableSeed
+        while line.location > 0 {
+            let prevIndex = overDelimiter(from: line.location - 1, in: text, forward: false)
+            let prev = text.lineRange(for: NSRange(location: prevIndex, length: 0))
+            guard prev.location < line.location,
+                  storage.attribute(.mdTableRow, at: prev.location, effectiveRange: nil) != nil
+            else { break }
+            line = prev
+        }
+        while line.location < storage.length {
+            if let layout = tableRowLayout(atCharacter: line.location) {
+                if predicate(layout) { return layout }
+                if layout.bounds.minY > y + 1 { break }
+            }
+            guard NSMaxRange(line) < storage.length else { break }
+            let nextIndex = overDelimiter(from: NSMaxRange(line), in: text, forward: true)
+            let next = text.lineRange(for: NSRange(location: nextIndex, length: 0))
+            guard next.location > line.location,
+                  storage.attribute(.mdTableRow, at: next.location, effectiveRange: nil) != nil
+            else { break }
+            line = next
+        }
+        return nil
+    }
 }
 
 extension MarkdownLayoutManager {
@@ -830,7 +917,8 @@ extension MarkdownLayoutManager: NSLayoutManagerDelegate {
     }
 
     /// A revealed quote's `> ` hangs into the margin beside the quote bar,
-    /// so the quoted text stays where it sat while the marker was hidden.
+    /// so the quoted text stays where it sat while the marker was hidden;
+    /// a tall inline formula grows only its own visual line.
     func layoutManager(
         _ layoutManager: NSLayoutManager,
         shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
@@ -840,16 +928,41 @@ extension MarkdownLayoutManager: NSLayoutManagerDelegate {
         forGlyphRange glyphRange: NSRange
     ) -> Bool {
         guard let storage = textStorage, glyphRange.length > 0 else { return false }
+        var changed = false
         let start = characterIndexForGlyph(at: glyphRange.location)
-        guard let markers = hangingMarkers(at: start, in: storage) else { return false }
-        let width = storage.attributedSubstring(from: markers).size().width
-        // Only as far as the margin goes: a narrow window has little to spare.
-        let margin = lineFragmentRect.pointee.minX + (firstTextView?.textContainerInset.width ?? 0)
-        let shift = min(width, max(0, margin))
-        guard shift > 0 else { return false }
-        lineFragmentRect.pointee.origin.x -= shift
-        lineFragmentUsedRect.pointee.origin.x -= shift
-        return true
+        if let markers = hangingMarkers(at: start, in: storage) {
+            let width = storage.attributedSubstring(from: markers).size().width
+            // Only as far as the margin goes: a narrow window has little to spare.
+            let margin = lineFragmentRect.pointee.minX + (firstTextView?.textContainerInset.width ?? 0)
+            let shift = min(width, max(0, margin))
+            if shift > 0 {
+                lineFragmentRect.pointee.origin.x -= shift
+                lineFragmentUsedRect.pointee.origin.x -= shift
+                changed = true
+            }
+        }
+        let characters = characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        if characters.length > 0, NSMaxRange(characters) <= storage.length {
+            var maxAscent: CGFloat = 0
+            var maxDescent: CGFloat = 0
+            storage.enumerateAttribute(.mdMath, in: characters, options: .longestEffectiveRangeNotRequired) { value, _, _ in
+                guard let math = value as? InlineImage else { return }
+                maxAscent = max(maxAscent, math.size.height - math.descent)
+                maxDescent = max(maxDescent, math.descent)
+            }
+            if maxAscent > 0 || maxDescent > 0 {
+                let extraTop = max(0, ceil(maxAscent - baselineOffset.pointee))
+                let below = lineFragmentRect.pointee.height - baselineOffset.pointee
+                let extraBottom = max(0, ceil(maxDescent - below))
+                if extraTop > 0 || extraBottom > 0 {
+                    baselineOffset.pointee += extraTop
+                    lineFragmentRect.pointee.size.height += extraTop + extraBottom
+                    lineFragmentUsedRect.pointee.size.height += extraTop + extraBottom
+                    changed = true
+                }
+            }
+        }
+        return changed
     }
 
     /// Concealed markers produce no glyphs, so `**bold**` reads as bold — while

@@ -34,6 +34,22 @@ struct MathTests {
         #expect(html("$a*b*c$") == "<p><span class=\"math inline\">\\(a*b*c\\)</span></p>")
     }
 
+    @Test("Double-escaped TeX punctuation control symbols normalize without breaking real line breaks")
+    func normalizeDoubleEscapedPunctuation() {
+        #expect(MathSource.normalize(#"100\\,\\%"#, display: false) == #"100\,\%"#)
+        #expect(MathSource.normalize(#"> 0\\,\\%"#, display: false) == #"> 0\,\%"#)
+        #expect(MathSource.normalize(#"\\{a, b\\}"#, display: false) == #"\{a, b\}"#)
+        #expect(MathSource.normalize(#"a\\_b \\; c"#, display: false) == #"a\_b \; c"#)
+        // Environments and display line breaks stay intact.
+        #expect(MathSource.normalize(#"\begin{pmatrix} 1 \\ 2 \end{pmatrix}"#, display: false) == #"\begin{pmatrix} 1 \\ 2 \end{pmatrix}"#)
+        #expect(MathSource.normalize(#"a = 1 \\ b = 2"#, display: true) == #"a = 1 \\ b = 2"#)
+        #expect(MathSource.normalize(#"a = 1 \\[5pt] b = 2"#, display: true) == #"a = 1 \\[5pt] b = 2"#)
+        #expect(MathSource.normalize(#"a = 1 \\* b = 2"#, display: true) == #"a = 1 \\* b = 2"#)
+        #expect(MathSource.normalize("a \\\\% comment\nb", display: true) == "a \\\\% comment\nb")
+        #expect(MathSource.normalize("100\\\\,\\\\%", display: true) == #"100\,\%"#)
+        #expect(html(#"objectif : $100\\,\\%$"#) == #"<p>objectif : <span class="math inline">\(100\,\%\)</span></p>"#)
+    }
+
     @Test("Pages load KaTeX and Mermaid only when they need them")
     func headScripts() {
         let renderer = HTMLRenderer()

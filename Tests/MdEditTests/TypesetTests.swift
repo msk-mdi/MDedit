@@ -95,4 +95,35 @@ struct TypesetTests {
         #expect(ColorMarkup.tag("</SPAN>")?.isClosing == true)
         #expect(ColorMarkup.tag("<div>") == nil)
     }
+
+    @Test("A tall inline formula grows only its own visual line, not the whole paragraph")
+    func inlineMathGrowsOnlyOwnLine() throws {
+        let text = "First line of prose that wraps nicely across the column before the formula shows up on a later line $x$ and then continues with plenty more prose so another visual line follows after it."
+        let storage = MarkdownTextStorage(theme: .light, text: text)
+        let manager = MarkdownLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: 240, height: CGFloat.greatestFiniteMagnitude))
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+
+        let dollar = (text as NSString).range(of: "$x$").location
+        let tallImage = NSImage(size: NSSize(width: 30, height: 48))
+        storage.beginEditing()
+        storage.addAttribute(.mdMath, value: InlineImage(image: tallImage, size: tallImage.size, descent: 14), range: NSRange(location: dollar, length: 1))
+        storage.edited(.editedAttributes, range: NSRange(location: dollar, length: 1), changeInLength: 0)
+        storage.endEditing()
+
+        manager.ensureLayout(for: container)
+        let mathGlyph = manager.glyphIndexForCharacter(at: dollar)
+        var heights: [(containsMath: Bool, height: CGFloat)] = []
+        manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) { rect, _, _, glyphs, _ in
+            heights.append((NSLocationInRange(mathGlyph, glyphs), rect.height))
+        }
+        #expect(heights.count >= 3)
+        let mathLine = try #require(heights.first { $0.containsMath })
+        let otherLines = heights.filter { !$0.containsMath }
+        #expect(mathLine.height >= 48)
+        for other in otherLines {
+            #expect(other.height < mathLine.height - 10)
+        }
+    }
 }

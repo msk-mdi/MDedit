@@ -322,7 +322,8 @@ public struct HTMLRenderer: Sendable {
         case .mathBlock:
             // KaTeX finds `\[ … \]` and typesets what is between.
             writer.cr()
-            writer.write("<div class=\"math display\">\\[\n\(escape(block.content))\\]</div>")
+            let tex = MathSource.normalize(block.content, display: true)
+            writer.write("<div class=\"math display\">\\[\n\(escape(tex))\\]</div>")
             writer.cr()
             context.usesMath = true
 
@@ -604,7 +605,7 @@ public struct HTMLRenderer: Sendable {
             case let .highlight(_, _, children):
                 out += "<mark>\(nodesHTML(children, characters, context))</mark>"
             case let .math(_, _, content, display):
-                let tex = escape(text(characters, content))
+                let tex = escape(MathSource.normalize(text(characters, content), display: display))
                 out += display ? "<span class=\"math display\">\\[\(tex)\\]</span>" : "<span class=\"math inline\">\\(\(tex)\\)</span>"
                 context.usesMath = true
             case let .superscript(_, _, children):
