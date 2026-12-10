@@ -411,7 +411,7 @@ final class MarkdownTextView: NSTextView {
         let index = characterIndex(under: event)
         let point = convert(event.locationInWindow, from: nil)
         onHoverCharacter?(index, point)
-        if (singleClickLinks || event.modifierFlags.contains(.command)),
+        if singleClickLinks || event.modifierFlags.contains(.command),
            let index,
            textStorage?.attribute(.mdLink, at: index, effectiveRange: nil) != nil {
             NSCursor.pointingHand.set()
