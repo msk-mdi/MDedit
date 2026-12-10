@@ -112,9 +112,35 @@ struct Session: Codable, Equatable {
         var url: URL
         var selectedLocation: Int
         /// View modes; absent in sessions saved before they were remembered.
+        var editorMode: EditorMode?
+        var readLocked: Bool?
+        /// Legacy field from sessions saved before the three-mode switcher.
         var sourceMode: Bool?
         var typewriterMode: Bool?
         var focusMode: Bool?
+
+        init(
+            url: URL,
+            selectedLocation: Int,
+            editorMode: EditorMode? = nil,
+            readLocked: Bool? = nil,
+            sourceMode: Bool? = nil,
+            typewriterMode: Bool? = nil,
+            focusMode: Bool? = nil
+        ) {
+            self.url = url
+            self.selectedLocation = selectedLocation
+            self.editorMode = editorMode
+            self.readLocked = readLocked
+            self.sourceMode = sourceMode
+            self.typewriterMode = typewriterMode
+            self.focusMode = focusMode
+        }
+
+        /// The view mode to restore, mapping legacy `sourceMode` tabs into Write mode.
+        var resolvedEditorMode: EditorMode? {
+            editorMode ?? sourceMode.map { $0 ? .write : .default }
+        }
     }
 
     struct Window: Codable, Equatable {

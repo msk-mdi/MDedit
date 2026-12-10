@@ -421,17 +421,71 @@ struct TypingTests {
         #expect(throws: ImageImporter.ImportError.self) { try ImageImporter.save(image, besideDocument: nil) }
     }
 
-    @Test("Source mode shows every marker and drops the bullet substitution")
-    func sourceMode() {
+    @Test("Write mode shows every marker in the styled body font and drops bullet substitution")
+    func writeMode() throws {
         let storage = MarkdownTextStorage(theme: .light)
         storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "# Title\n- item **bold**")
         storage.revealedLines = nil
         #expect(storage.attribute(.mdConcealed, at: 0, effectiveRange: nil) != nil)
         #expect(storage.attribute(.mdMarker, at: 8, effectiveRange: nil) != nil)
-        storage.sourceMode = true
+        storage.editorMode = .write
         #expect(storage.attribute(.mdConcealed, at: 0, effectiveRange: nil) == nil)
         #expect(storage.attribute(.mdConcealed, at: 15, effectiveRange: nil) == nil)
         #expect(storage.attribute(.mdMarker, at: 8, effectiveRange: nil) == nil)
+        // Headings stay scaled in the body font rather than monospaced.
+        let headingFont = try #require(storage.attribute(.font, at: 2, effectiveRange: nil) as? NSFont)
+        #expect(headingFont == Theme.light.headingFont(level: 1))
+        let boldFont = try #require(storage.attribute(.font, at: 17, effectiveRange: nil) as? NSFont)
+        #expect(NSFontManager.shared.traits(of: boldFont).contains(.boldFontMask))
+        #expect(boldFont.familyName == Theme.light.body.familyName)
+    }
+
+    @Test("Read mode keeps markdown rendered on the active line and supports locking and unlocking")
+    func readModeAndLock() throws {
+        let document = Document(theme: .light)
+        let editor = EditorViewController(textStorage: document.storage, undoManager: document.undoManager)
+        editor.view.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        editor.textView.string = "# Title\n- [ ] task\n[link](https://example.com)\n```swift\nlet x = 1\n```\n"
+        editor.textView.setSelectedRange(NSRange(location: 2, length: 0))
+        editor.activeLine.selectionChanged()
+        // Default mode reveals the caret's line.
+        #expect(document.storage.attribute(.mdConcealed, at: 0, effectiveRange: nil) == nil)
+
+        // Switching to Read mode hides markers on the active line and starts locked (read-only).
+        editor.editorMode = .read
+        #expect(editor.isReadLocked)
+        #expect(editor.isReadOnly)
+        #expect(!editor.textView.isEditable)
+        #expect(editor.textView.isSelectable)
+        #expect(editor.textView.singleClickLinks)
+        #expect(document.storage.attribute(.mdConcealed, at: 0, effectiveRange: nil) != nil)
+        let linkIndex = (editor.textView.string as NSString).range(of: "link").location
+        let lockedTip = try #require(document.storage.attribute(.toolTip, at: linkIndex, effectiveRange: nil) as? String)
+        #expect(lockedTip.contains("Click to open"))
+
+        // Task checkboxes cannot be toggled while locked.
+        let boxIndex = (editor.textView.string as NSString).range(of: "[ ]").location + 1
+        #expect(!editor.textView.toggleTaskBox(at: boxIndex))
+
+        // Unlocking allows editing while still never revealing syntax on the active line.
+        editor.isReadLocked = false
+        #expect(!editor.isReadOnly)
+        #expect(editor.textView.isEditable)
+        #expect(!editor.textView.singleClickLinks)
+        editor.textView.setSelectedRange(NSRange(location: 2, length: 0))
+        editor.activeLine.selectionChanged()
+        #expect(document.storage.attribute(.mdConcealed, at: 0, effectiveRange: nil) != nil)
+        let unlockedTip = try #require(document.storage.attribute(.toolTip, at: linkIndex, effectiveRange: nil) as? String)
+        #expect(unlockedTip.contains("⌘-click to open"))
+        #expect(editor.textView.toggleTaskBox(at: boxIndex))
+        #expect(editor.textView.string.contains("- [x] task"))
+
+        // Leaving Read mode and returning starts locked again.
+        editor.editorMode = .default
+        #expect(editor.textView.isEditable)
+        editor.editorMode = .read
+        #expect(editor.isReadLocked)
+        #expect(!editor.textView.isEditable)
     }
 
     /// A line whose image could not be read waited for it forever, and was

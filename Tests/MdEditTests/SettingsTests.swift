@@ -141,12 +141,32 @@ struct SettingsTests {
         #expect(numbers(storage) == numbers(fresh))
     }
 
-    @Test("View modes are remembered per tab, and old sessions still load")
+    @Test("View modes are remembered per tab, legacy sourceMode migrates, and old sessions still load")
     func viewModes() throws {
-        let tab = Session.Tab(url: URL(fileURLWithPath: "/tmp/a.md"), selectedLocation: 0, sourceMode: true, typewriterMode: false, focusMode: true)
+        let tab = Session.Tab(url: URL(fileURLWithPath: "/tmp/a.md"), selectedLocation: 0, editorMode: .read, readLocked: false, typewriterMode: false, focusMode: true)
         let data = try JSONEncoder().encode(tab)
         #expect(try JSONDecoder().decode(Session.Tab.self, from: data) == tab)
+
+        let legacy = try JSONDecoder().decode(Session.Tab.self, from: Data(#"{"url":"file:///tmp/a.md","selectedLocation":3,"sourceMode":true}"#.utf8))
+        #expect(legacy.resolvedEditorMode == .write)
+
         let old = try JSONDecoder().decode(Session.Tab.self, from: Data(#"{"url":"file:///tmp/a.md","selectedLocation":3}"#.utf8))
-        #expect(old.sourceMode == nil)
+        #expect(old.resolvedEditorMode == nil)
+        #expect(old.readLocked == nil)
+    }
+
+    @Test("Default mode for new tabs persists and falls back to Default")
+    func defaultModeSetting() {
+        let suite = "MdEditModeTest-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = Settings(defaults: defaults)
+        #expect(settings.defaultMode == .default)
+        settings.defaultMode = .write
+        #expect(settings.defaultMode == .write)
+        settings.defaultMode = .read
+        #expect(settings.defaultMode == .read)
+        defaults.set("unknown", forKey: Settings.Key.defaultMode)
+        #expect(settings.defaultMode == .default)
     }
 }

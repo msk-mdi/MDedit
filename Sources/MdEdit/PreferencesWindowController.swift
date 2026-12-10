@@ -31,6 +31,7 @@ final class PreferencesWindowController: NSWindowController {
     private let smartQuotesBox = NSButton(checkboxWithTitle: String(localized: "Use smart quotes and dashes (never in code)"), target: nil, action: nil)
     private let spellCheckBox = NSButton(checkboxWithTitle: String(localized: "Check spelling while typing"), target: nil, action: nil)
     private let updatesBox = NSButton(checkboxWithTitle: String(localized: "Check for updates once a day"), target: nil, action: nil)
+    private let modePopup = NSPopUpButton()
     private let typewriterBox = NSButton(checkboxWithTitle: String(localized: "Typewriter Mode"), target: nil, action: nil)
     private let focusBox = NSButton(checkboxWithTitle: String(localized: "Focus Mode"), target: nil, action: nil)
 
@@ -184,11 +185,14 @@ final class PreferencesWindowController: NSWindowController {
         grid.addRow(with: [label(String(localized: "Line height:")), slider(lineHeightSlider, 1...2.5, lineHeightLabel)])
         grid.addRow(with: [label(String(localized: "Space after blocks:")), slider(spacingSlider, 0...2, spacingLabel)])
         grid.addRow(with: [label(String(localized: "Top and bottom padding:")), slider(paddingSlider, 0...160, paddingLabel)])
+        modePopup.addItems(withTitles: EditorMode.allCases.map(\.title))
+        wire(modePopup)
         for box in [autoPairBox, smartQuotesBox, spellCheckBox, typewriterBox, focusBox, updatesBox] { wire(box) }
         grid.addRow(with: [label(String(localized: "Typing:")), autoPairBox])
         grid.addRow(with: [NSGridCell.emptyContentView, smartQuotesBox])
         grid.addRow(with: [NSGridCell.emptyContentView, spellCheckBox])
-        grid.addRow(with: [label(String(localized: "New tabs start in:")), typewriterBox])
+        grid.addRow(with: [label(String(localized: "New tabs start in:")), modePopup])
+        grid.addRow(with: [NSGridCell.emptyContentView, typewriterBox])
         grid.addRow(with: [NSGridCell.emptyContentView, focusBox])
         grid.addRow(with: [label(String(localized: "Updates:")), updatesBox])
         return grid
@@ -273,6 +277,7 @@ final class PreferencesWindowController: NSWindowController {
         autoPairBox.state = settings.autoPair ? .on : .off
         smartQuotesBox.state = settings.smartQuotes ? .on : .off
         spellCheckBox.state = settings.spellCheck ? .on : .off
+        modePopup.selectItem(at: EditorMode.allCases.firstIndex(of: settings.defaultMode) ?? 0)
         typewriterBox.state = settings.typewriterDefault ? .on : .off
         focusBox.state = settings.focusDefault ? .on : .off
         updatesBox.state = settings.checkForUpdates ? .on : .off
@@ -327,6 +332,7 @@ final class PreferencesWindowController: NSWindowController {
         settings.autoPair = autoPairBox.state == .on
         settings.smartQuotes = smartQuotesBox.state == .on
         settings.spellCheck = spellCheckBox.state == .on
+        settings.defaultMode = EditorMode.allCases[max(0, modePopup.indexOfSelectedItem)]
         settings.typewriterDefault = typewriterBox.state == .on
         settings.focusDefault = focusBox.state == .on
         settings.checkForUpdates = updatesBox.state == .on

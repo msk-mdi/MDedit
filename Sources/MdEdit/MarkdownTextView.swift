@@ -6,6 +6,10 @@ import MarkdownKit
 final class MarkdownTextView: NSTextView {
     /// Asked to follow a link's destination exactly as written in the markdown.
     var onOpenLink: ((String) -> Void)?
+    /// Whether single-clicking a link opens it (locked Read mode) rather than ⌘-click.
+    var singleClickLinks = false
+    /// Told which character index the pointer is over, or nil in empty space.
+    var onHoverCharacter: ((Int?, NSPoint) -> Void)?
     /// The document's file, for placing and linking pasted images.
     var documentURL: () -> URL? = { nil }
     /// Asked to open markdown files dropped onto the text.
@@ -199,6 +203,7 @@ final class MarkdownTextView: NSTextView {
 
     /// Images paste as markdown; a URL pasted over a selection makes a link.
     override func paste(_ sender: Any?) {
+        guard isEditable else { return }
         if pasteAsMarkdown(from: .general) { return }
         super.paste(sender)
     }
@@ -287,6 +292,7 @@ final class MarkdownTextView: NSTextView {
             onOpenFiles?(markdown)
             return true
         }
+        guard isEditable else { return false }
         let point = convert(sender.draggingLocation, from: nil)
         let location = characterIndexForInsertion(at: point)
         if insertImages(from: sender.draggingPasteboard, at: NSRange(location: location, length: 0)) {
@@ -343,7 +349,7 @@ final class MarkdownTextView: NSTextView {
     override func mouseDown(with event: NSEvent) {
         if unfoldIndicator(at: event) { return }
         // ⌥-click adds a caret; ⌥-drag still makes a column selection.
-        if event.modifierFlags.contains(.option), !event.modifierFlags.contains(.command) {
+        if isEditable, event.modifierFlags.contains(.option), !event.modifierFlags.contains(.command) {
             let before = editTargets
             super.mouseDown(with: event)
             if selectedRanges.count == 1, selectedRange().length == 0, before.allSatisfy({ $0.length == 0 }) {
@@ -357,15 +363,30 @@ final class MarkdownTextView: NSTextView {
         }
         if event.modifierFlags.contains(.command),
            let destination = textStorage?.attribute(.mdLink, at: index, effectiveRange: nil) as? String {
-            if destination.isEmpty {
-                NSSound.beep()  // a reference whose definition is missing
-            } else {
-                onOpenLink?(destination)
+            openLink(destination)
+            return
+        }
+        if singleClickLinks, event.clickCount == 1,
+           event.modifierFlags.intersection([.shift, .option, .control]).isEmpty,
+           let destination = textStorage?.attribute(.mdLink, at: index, effectiveRange: nil) as? String {
+            // Let AppKit track the mouse first so dragging across a link selects
+            // its text; a plain click leaves an empty selection and opens it.
+            super.mouseDown(with: event)
+            if selectedRange().length == 0 {
+                openLink(destination)
             }
             return
         }
         if toggleTaskBox(at: index) { return }
         super.mouseDown(with: event)
+    }
+
+    private func openLink(_ destination: String) {
+        if destination.isEmpty {
+            NSSound.beep()  // a reference whose definition is missing
+        } else {
+            onOpenLink?(destination)
+        }
     }
 
     /// A click on a folded heading's ⋯ chip unfolds it.
@@ -384,10 +405,14 @@ final class MarkdownTextView: NSTextView {
         return false
     }
 
-    /// The pointing hand over links while Command is held, so they look clickable.
+    /// The pointing hand over links (on hover in locked Read mode, or while
+    /// Command is held), so they look clickable.
     override func mouseMoved(with event: NSEvent) {
-        if event.modifierFlags.contains(.command),
-           let index = characterIndex(under: event),
+        let index = characterIndex(under: event)
+        let point = convert(event.locationInWindow, from: nil)
+        onHoverCharacter?(index, point)
+        if (singleClickLinks || event.modifierFlags.contains(.command)),
+           let index,
            textStorage?.attribute(.mdLink, at: index, effectiveRange: nil) != nil {
             NSCursor.pointingHand.set()
             return
@@ -412,7 +437,8 @@ final class MarkdownTextView: NSTextView {
 
     /// Flips `[ ]` and `[x]` as one undoable edit, leaving the caret alone.
     func toggleTaskBox(at index: Int) -> Bool {
-        guard let storage = textStorage,
+        guard isEditable,
+              let storage = textStorage,
               let raw = storage.attribute(.mdMarker, at: index, effectiveRange: nil) as? Int,
               let kind = MarkerKind(rawValue: raw),
               kind == .taskChecked || kind == .taskUnchecked

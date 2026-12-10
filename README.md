@@ -46,7 +46,7 @@ markdown comes back. There is no split pane and no preview mode to switch to.
 - **Rich editing.** Click a task box to tick it, ⌘-click a link to follow it
   (web, local files, `#heading` anchors), see images inline with their alt text
   as a caption, paste or drop images (pasted screenshots go to `assets/`), paste a
-  URL over text to link it, and switch to plain Source Mode with ⌘/.
+  URL over text to link it, and cycle between Default, Write and Read modes with ⌘/ (or ⌥⌘1, ⌥⌘2, ⌥⌘3).
 - **Slash commands.** Type `/` at the start of a line or after a space for a
   menu of headings, lists, quotes, code and Mermaid blocks, math, tables,
   dividers, links, images, footnotes and a table of contents. Keep typing to
@@ -209,7 +209,8 @@ locally, or the secrets `release.yml` lists. `Scripts/make-app.sh release
 | `⌘F` / `⌘G` / `⌥⌘F` | Find, find next, find and replace |
 | `⌘P` / `⇧⌘O` | Quick Open / open a folder |
 | `⇧⌘E` / `⇧⌘L` / `⇧⌘F` | Files / outline / Find in Folder |
-| `⌘/` | Source mode |
+| `⌘/` | Cycle view mode (Default · Write · Read) |
+| `⌥⌘1` / `⌥⌘2` / `⌥⌘3` | Default / Write / Read mode |
 | `⌘+` / `⌘-` / `⌘0` | Zoom in / out / actual size |
 | `⌥⌘←` / `⌥⌘→` | Fold / unfold section (add `⌃` for all) |
 | `⌘D` / `⌃⌘G` | Add next occurrence / select all occurrences |

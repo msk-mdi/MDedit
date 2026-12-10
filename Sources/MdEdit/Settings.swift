@@ -31,6 +31,7 @@ struct Settings {
         static let autoPair = "autoPairBrackets"
         static let smartQuotes = "smartQuotes"
         static let spellCheck = "spellCheck"
+        static let defaultMode = "editorDefaultMode"
         static let typewriterDefault = "typewriterModeDefault"
         static let focusDefault = "focusModeDefault"
         static let extensions = "syntaxExtensions"
@@ -139,6 +140,12 @@ struct Settings {
     var checkForUpdates: Bool {
         get { bool(Key.checkForUpdates, default: true) }
         nonmutating set { defaults.set(newValue, forKey: Key.checkForUpdates) }
+    }
+
+    /// The view mode new tabs start in.
+    var defaultMode: EditorMode {
+        get { defaults.string(forKey: Key.defaultMode).flatMap(EditorMode.init(rawValue:)) ?? .default }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Key.defaultMode) }
     }
 
     /// The mode new tabs start in.
