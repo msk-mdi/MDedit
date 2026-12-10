@@ -609,3 +609,72 @@ func parseEmoji(_ characters: [UInt16], at index: Int, limit: Int) -> InlineMatc
         end: cursor + 1
     )
 }
+
+/// Cleans up TeX before handing it to KaTeX.
+public enum MathSource {
+    /// TeX punctuation control symbols that Markdown exporters and LLMs often
+    /// double-escape (`\\,`, `\\%`, `\\_`, …) so a Markdown pass will not eat
+    /// their backslash. Outside `\begin{…}…\end{…}` environments, KaTeX reads
+    /// `\\` as a line break and `%` as a comment, turning `$100\\,\\%$` into
+    /// three broken lines with no `%`.
+    private static let punctuationSymbols: Set<UnicodeScalar> = [
+        ",", ";", ":", "!", "$", "&", "#", "_", "|",
+    ]
+
+    /// Collapses double-escaped TeX punctuation control symbols outside
+    /// `\begin{…}…\end{…}` environments, leaving real `\\` line breaks alone.
+    public static func normalize(_ source: String, display: Bool) -> String {
+        guard source.contains("\\\\") else { return source }
+        let scalars = Array(source.unicodeScalars)
+        let beginToken = Array("\\begin{".unicodeScalars)
+        let endToken = Array("\\end{".unicodeScalars)
+        func matches(_ token: [UnicodeScalar], at index: Int) -> Bool {
+            index + token.count <= scalars.count && scalars[index..<(index + token.count)].elementsEqual(token)
+        }
+
+        var result = String.UnicodeScalarView()
+        result.reserveCapacity(scalars.count)
+        var envDepth = 0
+        var i = 0
+        while i < scalars.count {
+            guard scalars[i] == "\\" else {
+                result.append(scalars[i])
+                i += 1
+                continue
+            }
+            var end = i
+            while end < scalars.count, scalars[end] == "\\" { end += 1 }
+            let count = end - i
+            if count == 1 {
+                if matches(beginToken, at: i) {
+                    envDepth += 1
+                } else if matches(endToken, at: i), envDepth > 0 {
+                    envDepth -= 1
+                }
+                result.append("\\")
+                i += 1
+                continue
+            }
+            if count == 2, envDepth == 0, end < scalars.count {
+                let next = scalars[end]
+                let isBrace = !display && (next == "{" || next == "}")
+                let isPercent = next == "%" && (
+                    !display
+                        || end + 1 == scalars.count
+                        || scalars[end + 1] == "\n"
+                        || scalars[end + 1] == "\r"
+                        || !scalars[(end + 1)...].contains("\n")
+                )
+                if punctuationSymbols.contains(next) || isBrace || isPercent {
+                    result.append("\\")
+                    result.append(next)
+                    i = end + 1
+                    continue
+                }
+            }
+            for _ in 0..<count { result.append("\\") }
+            i = end
+        }
+        return String(result)
+    }
+}

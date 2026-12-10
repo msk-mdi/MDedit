@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import Testing
 @testable import MarkdownKit
 @testable import MdEdit
@@ -109,6 +110,71 @@ struct ExportTests {
         #expect(operation.run())
         let data = try Data(contentsOf: url)
         #expect(data.prefix(4) == Data("%PDF".utf8))
+    }
+
+    @Test("PDF export fits wide tables to the page, avoids splitting rows, and omits the filename header")
+    func pdfTablesAndNoTitleHeader() throws {
+        var options = ExportOptions()
+        options.paper = .a4
+        options.margins = .normal
+        options.headerAndFooter = true
+        let info = Exporter.printInfo(for: options)
+
+        let intro = (1...14).map { "Paragraphe d'introduction numéro \($0) avec du texte pour placer le tableau en bas de la première page." }.joined(separator: "\n\n")
+        let table = """
+        | Concept | Définition | Logique dominante |
+        | --- | --- | --- |
+        | **Cybersécurité** | Ensemble des mesures techniques, organisationnelles, juridiques et humaines visant à protéger les SI et les données (préservation de la triade DIC : Disponibilité, Intégrité, Confidentialité). | **Prévention et protection** d'un périmètre et des actifs. |
+        | **Cyberdéfense** | Capacité active, tactique et stratégique à détecter, analyser, contrer et neutraliser des cyberattaques intentionnelles et sophistiquées (historiquement liée à la défense nationale et aux OIV/OSE, étendue aux grandes organisations). | **Détection et riposte active** face à un adversaire. |
+        | **Cyberrésilience** | Capacité d'une organisation à anticiper, absorber, maintenir ses opérations critiques (même en mode dégradé), se rétablir rapidement et apprendre d'une cyberattaque ou perturbation majeure. | **Continuité et rétablissement** malgré la compromission (*assume breach*). |
+        """
+        let markdown = intro + "\n\n" + table + "\n"
+        let printable = PrintableDocument(markdown: markdown, title: "examen.md", baseURL: nil, options: options, printInfo: info)
+
+        // No filename in the page header.
+        #expect(printable.textView.pageHeader.string.isEmpty)
+
+        // Every table row fits within the printable column width immediately.
+        let maxWidth = printable.storage.maxImageWidth
+        var checkedRows = 0
+        printable.storage.enumerateAttribute(.mdTableRow, in: NSRange(location: 0, length: printable.storage.length)) { value, _, _ in
+            guard let grid = value as? TableGrid else { return }
+            checkedRows += 1
+            #expect(grid.indent + (grid.edges.last ?? 0) <= maxWidth + 0.5)
+        }
+        #expect(checkedRows >= 4)
+
+        // Page break never falls inside a wrapped table row.
+        let manager = try #require(printable.textView.layoutManager as? MarkdownLayoutManager)
+        let container = try #require(printable.textView.textContainer)
+        let pageHeight = info.paperSize.height - info.topMargin - info.bottomMargin
+        var top: CGFloat = 0
+        while top < printable.textView.frame.height - 1 {
+            var bottom = min(printable.textView.frame.height, top + pageHeight)
+            if bottom < printable.textView.frame.height {
+                printable.textView.adjustPageHeightNew(&bottom, top: top, bottom: bottom, limit: top + pageHeight * 0.15)
+                #expect(bottom > top)
+                #expect(manager.tableRow(crossing: bottom - printable.textView.textContainerOrigin.y, in: container) == nil)
+            }
+            top = bottom
+        }
+
+        // Export an actual PDF and verify text: no filename header, full 3rd column present.
+        let url = try temporaryDirectory().appendingPathComponent("examen.pdf")
+        info.jobDisposition = .save
+        info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = url
+        let operation = printable.operation()
+        operation.showsPrintPanel = false
+        operation.showsProgressPanel = false
+        #expect(operation.run())
+
+        let pdf = try #require(PDFDocument(url: url))
+        #expect(pdf.pageCount >= 2)
+        let fullText = (0..<pdf.pageCount).compactMap { pdf.page(at: $0)?.string }.joined(separator: "\n")
+        #expect(!fullText.contains("examen.md"))
+        #expect(fullText.contains("adversaire"))
+        #expect(fullText.contains("assume breach"))
+        #expect(fullText.contains("1 of \(pdf.pageCount)"))
     }
 
     @Test("Export options survive a round trip")
