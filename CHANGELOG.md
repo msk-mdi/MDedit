@@ -5,6 +5,26 @@ workflow publishes the section for a version as its release notes.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-17
+
+### Added
+- View modes: Default (rendered, with the markdown shown on the line
+  being edited), Write (every marker visible; images, tables and math
+  left as source) and Read (fully rendered everywhere). Pick one from
+  the View menu or the status bar, or press ⌥⌘1, ⌥⌘2 or ⌥⌘3, or ⌘/ to cycle through them.
+  Settings chooses the mode new tabs start in.
+- Read mode can be locked read-only from the status bar or the View menu.
+
+### Fixed
+- Inline code in a table whose cells wrap gets a background as wide as
+  its text: it ran to the edge of the cell, or into the next one.
+- Formulas double-escaped by other tools or chatbots, such as
+  `$100\\,\\%$`, display as meant instead of broken lines with the
+  `%` missing, in the editor and in exports.
+- PDF export fits wide tables to the page, keeps a table row on one page
+  where it fits, does not leave a header row alone at the bottom of a
+  page, and no longer prints the file name at the top of each page.
+
 ## [2.3.0] - 2026-12-08
 
 ### Added
