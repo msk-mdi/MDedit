@@ -115,15 +115,14 @@ final class TableTypesetter: NSATSTypesetter {
                 rect, forGlyphRange: glyphs,
                 usedRect: NSRect(x: rect.minX + x, y: rect.minY, width: drawn, height: rect.height)
             )
-            var points: [NSPoint] = []
-            var starts: [Int] = []
             var offset = x
             for (index, advance) in advances.enumerated() {
-                points.append(NSPoint(x: offset, y: wrapping.baseline))
-                starts.append(glyphs.location + index)
+                layoutManager.setLocation(
+                    NSPoint(x: offset, y: wrapping.baseline),
+                    forStartOfGlyphRange: NSRange(location: glyphs.location + index, length: 1)
+                )
                 offset += advance
             }
-            layoutManager.setLocations(&points, startingGlyphIndexes: &starts, count: points.count, forGlyphRange: glyphs)
             // After the locations, which would show them again.
             for glyph in hidden { layoutManager.setNotShownAttribute(true, forGlyphAt: glyph) }
         }
