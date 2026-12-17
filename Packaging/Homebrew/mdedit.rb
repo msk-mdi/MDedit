@@ -8,8 +8,8 @@
 # without Gatekeeper's prompt.
 # For each release, set version and the DMG's sha256 (make-dmg.sh prints it).
 cask "mdedit" do
-  version "2.3.0"
-  sha256 "ca5f8e8ce8966a0b0aace0b215042618499a43b0fb7b61e34c4ab18bc926b500"
+  version "2.4.0"
+  sha256 "f7ca497257052c6077ad6b9e7cabe3a544c6c2fa1332705cfa572c323a0dc727"
 
   url "https://github.com/msk-mdi/MDedit/releases/download/v#{version}/MdEdit-#{version}.dmg"
   name "MdEdit"
