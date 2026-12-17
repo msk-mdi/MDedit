@@ -384,6 +384,31 @@ struct LayoutTests {
         #expect(try blankLineIsCard("Intro.\n\n    a\n\n    b\n\nAfter.\n", revealing: nil, blankLine: 3))
     }
 
+    /// Inline code in a wrapping table's cell gets a chip as wide as its
+    /// text, not one that runs to the cell's edge or into the next cell.
+    @Test("Inline code chips in a wrapping table hug their text")
+    func wrappingTableInlineCode() throws {
+        let storage = MarkdownTextStorage(theme: .light)
+        let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau"
+        let text = "| Point | Old | New |\n| --- | --- | --- |\n| `Penalties` | `sshd` | \(long) `grep -i x` |\n"
+        storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: text)
+        storage.maxImageWidth = 400
+        storage.restyleTablesChangingFit()
+        let (manager, container) = layoutManager(contiguous: true, for: storage)
+        container.size = CGSize(width: 400 + 2 * container.lineFragmentPadding, height: .greatestFiniteMagnitude)
+        manager.ensureLayout(for: container)
+        let ns = text as NSString
+        let row = try #require(manager.wrappedRow(atCharacter: ns.range(of: "| `Pen").location + 3))
+        for code in ["Penalties", "sshd", "grep -i x"] {
+            let range = ns.range(of: code)
+            let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let rects = manager.inlineCodeRects(for: glyphs, in: row)
+            #expect(rects.count == 1, "\(code)")
+            let width = (code as NSString).size(withAttributes: [.font: storage.theme.mono]).width
+            #expect(abs((rects.first?.width ?? 0) - width) < 1, "\(code)")
+        }
+    }
+
     /// A table too wide for the column wraps its cells side by side, each
     /// cell's lines going down from the top of the row.
     @Test("A wrapping table's cells sit side by side, and points and rects find them")

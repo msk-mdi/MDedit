@@ -248,6 +248,16 @@ final class MarkdownLayoutManager: NSLayoutManager {
         storage.enumerateAttribute(.mdInlineCode, in: characterRange) { value, range, _ in
             guard value != nil else { return }
             let glyphRange = self.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            // In a wrapping table row TextKit's enclosing rects run to the
+            // edge of the cell, or past it: the chip goes round the glyphs.
+            if let row = self.wrappedRow(atCharacter: range.location) {
+                for rect in self.inlineCodeRects(for: glyphRange, in: row) {
+                    let chip = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -2, dy: 1)
+                    self.theme.codeBackground.setFill()
+                    NSBezierPath(roundedRect: chip, xRadius: 3, yRadius: 3).fill()
+                }
+                return
+            }
             self.enumerateEnclosingRects(
                 forGlyphRange: glyphRange,
                 withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
@@ -779,6 +789,23 @@ extension MarkdownLayoutManager {
         let glyph = glyphIndexForCharacter(at: min(cellStart, NSMaxRange(row.line) - 1))
         guard let rect = fragment(of: glyph) else { return nil }
         return caret(at: location(forGlyphAt: glyph).x, in: rect)
+    }
+
+    /// The rects of a run of glyphs in a wrapping row, one per cell line it
+    /// is on, around the glyphs that are drawn there, in container coordinates.
+    func inlineCodeRects(for glyphs: NSRange, in row: WrappedRow) -> [NSRect] {
+        row.fragments.compactMap { fragment in
+            let overlap = NSIntersectionRange(glyphs, fragment.glyphs)
+            var left = CGFloat.infinity, right = -CGFloat.infinity
+            for glyph in overlap.location..<NSMaxRange(overlap)
+            where !isConcealed(glyph: glyph) && !propertyForGlyph(at: glyph).contains(.controlCharacter) {
+                let x = location(forGlyphAt: glyph).x
+                left = min(left, x)
+                right = max(right, x + advance(ofGlyph: glyph))
+            }
+            guard left < right else { return nil }
+            return NSRect(x: fragment.rect.minX + left, y: fragment.rect.minY, width: right - left, height: fragment.rect.height)
+        }
     }
 
     /// A glyph's width as `TableTypesetter` laid it out.
