@@ -94,7 +94,7 @@ final class FileWatcher: @unchecked Sendable {
         guard descriptor >= 0 else { return nil }
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard fcntl(descriptor, F_GETPATH, &buffer) != -1 else { return nil }
-        let path = String(cString: buffer)
+        let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         return path.isEmpty ? nil : URL(fileURLWithPath: path)
     }
 

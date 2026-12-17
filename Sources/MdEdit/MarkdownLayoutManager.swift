@@ -111,18 +111,23 @@ final class MarkdownLayoutManager: NSLayoutManager {
         let atEnd = NSMaxRange(range) >= storage.length
         guard atStart || atEnd else { return }
         let reach = Metrics.codeCardPadding + 2 * Metrics.codeCardRadius
-        for container in textContainers {
-            guard let textView = container.textView else { continue }
-            let origin = textView.textContainerOrigin
-            let bounds = textView.bounds
-            if atStart {
-                textView.setNeedsDisplay(NSRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: origin.y + reach), avoidAdditionalLayout: true)
-            }
-            if atEnd {
-                // Where the text ended before this change; the card's old
-                // bottom edge sat just under it.
-                let top = max(bounds.minY, origin.y + usedRect(for: container).maxY - reach)
-                textView.setNeedsDisplay(NSRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bounds.maxY - top)), avoidAdditionalLayout: true)
+        // Where the text ended before this change; the card's old bottom
+        // edge sat just under it.
+        let targets = textContainers.compactMap { container in
+            container.textView.map { ($0, usedRect(for: container).maxY) }
+        }
+        // Restyling runs on the main thread, like every edit to the storage.
+        MainActor.assumeIsolated {
+            for (textView, usedBottom) in targets {
+                let origin = textView.textContainerOrigin
+                let bounds = textView.bounds
+                if atStart {
+                    textView.setNeedsDisplay(NSRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: origin.y + reach), avoidAdditionalLayout: true)
+                }
+                if atEnd {
+                    let top = max(bounds.minY, origin.y + usedBottom - reach)
+                    textView.setNeedsDisplay(NSRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bounds.maxY - top)), avoidAdditionalLayout: true)
+                }
             }
         }
     }
@@ -295,7 +300,7 @@ final class MarkdownLayoutManager: NSLayoutManager {
             storage.attribute(.mdCodeBlock, at: at, longestEffectiveRange: &range, in: window)
             return range
         }
-        var range = effective(index)
+        let range = effective(index)
         start = range.location
         end = NSMaxRange(range)
         var continuesBefore = false
@@ -916,6 +921,12 @@ extension MarkdownLayoutManager: NSLayoutManagerDelegate {
         return .zeroAdvancement
     }
 
+    /// The view's horizontal inset; layout runs on the main thread.
+    private func inset(of textView: NSTextView?) -> CGFloat {
+        guard let textView else { return 0 }
+        return MainActor.assumeIsolated { textView.textContainerInset.width }
+    }
+
     /// A revealed quote's `> ` hangs into the margin beside the quote bar,
     /// so the quoted text stays where it sat while the marker was hidden;
     /// a tall inline formula grows only its own visual line.
@@ -933,7 +944,7 @@ extension MarkdownLayoutManager: NSLayoutManagerDelegate {
         if let markers = hangingMarkers(at: start, in: storage) {
             let width = storage.attributedSubstring(from: markers).size().width
             // Only as far as the margin goes: a narrow window has little to spare.
-            let margin = lineFragmentRect.pointee.minX + (firstTextView?.textContainerInset.width ?? 0)
+            let margin = lineFragmentRect.pointee.minX + inset(of: firstTextView)
             let shift = min(width, max(0, margin))
             if shift > 0 {
                 lineFragmentRect.pointee.origin.x -= shift
